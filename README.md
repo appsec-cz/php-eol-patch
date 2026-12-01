@@ -14,8 +14,8 @@ for included advisories, upstream references, and open gaps.
 
 | Official source release | Patch series | PHPT tests and fixtures |
 | --- | --- | --- |
-| PHP 7.3.33 | [40 patches](patches/php-7.3/) | [PHP 7.3 tests](tests/php-7.3/) |
-| PHP 7.4.33 | [37 patches](patches/php-7.4/) | [PHP 7.4 tests](tests/php-7.4/) |
+| PHP 7.3.33 | [49 patches](patches/php-7.3/) | [PHP 7.3 tests](tests/php-7.3/) |
+| PHP 7.4.33 | [46 patches](patches/php-7.4/) | [PHP 7.4 tests](tests/php-7.4/) |
 
 Each directory contains the full series for its source release. Apply every
 patch in ascending filename order. Numbering gaps reflect version differences,
@@ -149,3 +149,15 @@ coverage. FPM and `pcntl` tests are skipped on Windows.
 Patch headers record upstream authorship and references where applicable.
 The patches are derived from php-src and distributed under the
 [PHP License 3.01](https://www.php.net/license/3_01.txt).
+
+
+## December 2026 upstream review
+
+The nine additional backports `0228`–`0236` are included in both series (49 patches
+for PHP 7.3.33, 46 for PHP 7.4.33). The complete series was reapplied to clean
+official sources with zero fuzz/rejects. Both branches built with CLI, SOAP,
+libxml, sockets, intl, and zlib (see `docs/BACKLOG.md` for the environment-only
+macOS/ICU build adaptations). Targeted PHPTs: 16/16 passed on 7.4; 15 passed and
+1 skipped on 7.3, where the nested `pclose()` write-filter close callback is not
+available. See `docs/BACKLOG.md` for the full patch list, behavior changes, and
+test adaptations.

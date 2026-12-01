@@ -1,0 +1,85 @@
+Fix UAF in UConverter::convert() on re-entrant encoding change
+
+From: hohphu8
+Upstream: https://github.com/php/php-src/commit/f80d8a586d838e77ecab9f87bd42d83652ad833d
+Adaptation: PHP 7 uses zend_bool instead of bool for php_converter_set_encoding(); the test drops PHP 8 typed properties and union return types.
+
+diff --git a/ext/intl/converter/converter.c b/ext/intl/converter/converter.c
+--- a/ext/intl/converter/converter.c
++++ b/ext/intl/converter/converter.c
+@@ -31,6 +31,7 @@
+ 	zend_fcall_info to_cb, from_cb;
+ 	zend_fcall_info_cache to_cache, from_cache;
+ 	intl_error error;
++	uint32_t convert_depth;
+ 	zend_object obj;
+ } php_converter_object;
+ 
+@@ -383,7 +384,15 @@
+                                             const char *enc, size_t enc_len
+                                            ) {
+ 	UErrorCode error = U_ZERO_ERROR;
+-	UConverter *cnv = ucnv_open(enc, &error);
++	UConverter *cnv;
++
++	if (objval && objval->convert_depth > 0) {
++		php_converter_throw_failure(objval, U_INVALID_STATE_ERROR,
++		                            "Cannot change encoding while conversion is in progress");
++		return 0;
++	}
++
++	cnv = ucnv_open(enc, &error);
+ 
+ 	if (error == U_AMBIGUOUS_ALIAS_WARNING) {
+ 		UErrorCode getname_error = U_ZERO_ERROR;
+@@ -407,9 +416,12 @@
+ 	}
+ 
+ 	if (*pcnv) {
+-		ucnv_close(*pcnv);
+-	}
+-	*pcnv = cnv;
++		UConverter *old = *pcnv;
++		*pcnv = cnv;
++		ucnv_close(old);
++	} else {
++		*pcnv = cnv;
++	}
+ 	return 1;
+ }
+ /* }}} */
+@@ -569,6 +581,12 @@
+ 	intl_error_reset(NULL);
+ 
+ 	if (zend_parse_parameters_throw(ZEND_NUM_ARGS(), "|s!s!", &dest, &dest_len, &src, &src_len) == FAILURE) {
++		return;
++	}
++
++	if (objval->convert_depth > 0) {
++		php_converter_throw_failure(objval, U_INVALID_STATE_ERROR,
++		                            "Cannot reinitialize converter while conversion is in progress");
+ 		return;
+ 	}
+ 
+@@ -767,10 +785,12 @@
+ 	}
+ 	intl_errors_reset(&objval->error);
+ 
++	objval->convert_depth++;
+ 	ret = php_converter_do_convert(reverse ? objval->src : objval->dest,
+ 	                               reverse ? objval->dest : objval->src,
+ 	                               str,   str_len,
+ 	                               objval);
++	objval->convert_depth--;
+ 	if (ret) {
+ 		RETURN_NEW_STR(ret);
+ 	} else {
+@@ -1011,6 +1031,8 @@
+ /* {{{ Converter create/clone/destroy */
+ static void php_converter_dtor_object(zend_object *obj) {
+ 	php_converter_object *objval = php_converter_fetch_object(obj);
++
++	objval->convert_depth++;
+ 
+ 	if (objval->src) {
+ 		ucnv_close(objval->src);

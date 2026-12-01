@@ -1,0 +1,19 @@
+GH-25351: use-after-free in getElementById() after removing an ID attribute
+
+From: Ilia Alshanetsky
+Upstream: https://github.com/php/php-src/commit/f1ad57d3207a9924262d2c9d3467197fbc189ee1
+Adaptation: Only the legacy DOMDocument path exists on PHP 7; the Dom\XMLDocument part of the upstream test is omitted.
+
+diff --git a/ext/libxml/libxml.c b/ext/libxml/libxml.c
+--- a/ext/libxml/libxml.c
++++ b/ext/libxml/libxml.c
+@@ -1307,6 +1307,9 @@
+ 			break;
+ 		default:
+ 			if (node->parent == NULL || node->type == XML_NAMESPACE_DECL) {
++				if (node->type == XML_ATTRIBUTE_NODE && node->doc != NULL && ((xmlAttrPtr) node)->atype == XML_ATTRIBUTE_ID) {
++					xmlRemoveID(node->doc, (xmlAttrPtr) node);
++				}
+ 				php_libxml_node_free_list((xmlNodePtr) node->children);
+ 				switch (node->type) {
+ 					/* Skip property freeing for the following types */

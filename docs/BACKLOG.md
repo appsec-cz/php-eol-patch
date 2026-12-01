@@ -72,9 +72,10 @@ maps to `0001` in both branches.
 
 The full series, including the nine follow-up patches below, was reapplied
 in numeric order to [official source archives](https://www.php.net/releases/)
-with verified SHA-256 hashes. All 37 patches for 7.3.33 and all 34 for
-7.4.33 applied without fuzz or rejects. Five existing 7.3 patches applied
-with line offsets. Each follow-up patch applied at its recorded line numbers.
+with verified SHA-256 hashes. All 49 patches for 7.3.33 and all 46 for
+7.4.33 applied without fuzz or rejects, including the nine December 2026
+backports 0228-0236. Five existing 7.3 patches applied with line offsets.
+Each follow-up patch applied at its recorded line numbers.
 Both full series built on Rocky Linux 8 arm64 with SOAP, OpenSSL, mysqlnd,
 and PostgreSQL support enabled.
 
@@ -379,7 +380,7 @@ Environment: Rocky Linux 8, gcc 8, OpenSSL 1.1.1, libxml2 2.9.7,
 **linux/arm64**; `-O2 -g` ("rel") and `--enable-debug -fsanitize=address`
 ("asan") builds of both versions from the vanilla php.net tarballs.
 
-- The complete series (7.3: 28 patches, 7.4: 25 patches) applies in numeric
+- The complete series (7.3: 49 patches, 7.4: 46 patches) applies in numeric
   order with GNU patch: no fuzz and no rejects anywhere, no line offsets in
   any patch of this batch.
 - rel and asan builds succeed with the same compiler-warning counts as the
@@ -405,3 +406,48 @@ Environment: Rocky Linux 8, gcc 8, OpenSSL 1.1.1, libxml2 2.9.7,
   WSDL and schema tests pass there, because the DTD was still stripped),
   and the four tests from PR #25605 fail with only the first upstream
   commit applied.
+
+
+## Upstream review (2026-12-01)
+
+Nine additional security-relevant fixes from newer php-src commits were backported
+to both EOL branches. Each patch was dry-run and then applied in numeric order to
+a clean official source tree; no fuzz, offsets, or rejects were reported.
+
+| Patch | Upstream | Issue | Notes |
+| --- | --- | --- | --- |
+| 0228 | 7d0baa8ae035 | GH-25628 | SOAP DTD node must not be matched as an element; typemap `to_xml()` now uses the document root. The `node_is_equal_ex()`/`attr_is_equal_ex()` type checks from this commit were already shipped in 0215. |
+| 0229 | beed61d260d0 | GH-25862 | Cache the stream chunk size before reading into a read-filter chunk buffer; a filter that grows the chunk size could overflow the heap buffer. |
+| 0230 | e726c945e216 | GH-25464 | Keep `readbuflen` in sync when a read filter grows the buffer; prevents a wrapped size being passed to the read handler. |
+| 0231 | 233f7691383a | GH-25774 | Reject NUL bytes in socket host names. PHP 7 has no `zend_argument_value_error()` or `Z_PARAM_PATH_OR_NULL`, so the backport emits a warning and returns `false` instead of throwing `ValueError`. |
+| 0232 | 5da200e66196 | GH-25281 | Do not close a proc_open pipe stream under a running user filter; `proc_close()` warns and returns `-1` in that case. PHP 7.3 additionally needs the `PHP_STREAM_FLAG_NO_FCLOSE` guard around user filter callbacks, which 7.4 already has; this 7.3-only hunk is included in the 7.3 patch. |
+| 0233 | f1ad57d3207a | GH-25351 | Remove detached ID attributes from libxml's ID table before freeing their children, fixing a `getElementById()` use-after-free. The PHP 8 `Dom\XMLDocument` test case is not applicable on 7.x. |
+| 0234 | f80d8a586d83 | GH-25939 | Guard `UConverter` against re-entrant encoding changes and reinitialization during `convert()`. |
+| 0235 | 0fa37f1c93d6 | GH-25900 | Guard `MessageFormatter::format()` against re-entrant `setPattern()` and exceptions from argument `__toString()`. |
+| 0236 | f868473e5be4 | GH-25897 | Avoid NULL dereferences in `Locale::parseLocale()` and `Locale::getAllVariants()` for delimiter-only subtags. |
+
+Behavior changes:
+
+- `socket_bind()`, `socket_connect()`, `socket_sendto()`, `socket_addrinfo_lookup()`,
+  and socket address arrays now reject NUL bytes. On PHP 7 this is a warning plus
+  `false`, not a `ValueError`.
+- `proc_close()` returns `-1` and warns when called from a user filter on one of
+  the process pipes. The process resource destructor keeps such pipes open so the
+  filter is not freed while running.
+
+Verification (2026-12-01):
+
+- Full series: 49 patches for 7.3.33 and 46 for 7.4.33 applied in numeric order
+  with `patch -f -F 0 -p1 --no-backup-if-mismatch`; zero fuzz, offsets, or rejects.
+- Both branches built with CLI, SOAP, libxml, sockets, intl, and zlib enabled.
+  Environment-only adaptations were required on macOS 27 with ICU 79:
+  `LIBS=-lresolv` for the resolver symbols, `EXTRA_CXXFLAGS='-std=c++17'` after
+  the hardcoded `-std=c++11`, `--with-zlib=/opt/homebrew/opt/zlib-ng-compat` for
+  7.3, and local 7.3 source fixes for the ICU `bool` signature and the 3-argument
+  `readdir_r()`. None of these build fixes are part of the shipped patches.
+- Targeted PHPTs: 7.4 passed 16/16 with no skips. 7.3 passed 15 with one skip;
+  `proc_release_in_filter_nested_pclose.phpt` is skipped on 7.3 because the write
+  filter close callback is not invoked by `pclose()` there. The PHP 8-only
+  exception case was removed from the 7.3 `msgfmt_format_reentrant_setpattern.phpt`
+  because PHP 7 forbids throwing from `__toString()`. Child PHP commands in the
+  proc_open tests pass `-d pcre.jit=0` to avoid a macOS 27 run-tests crash.

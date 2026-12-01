@@ -1,0 +1,124 @@
+GH-25774: reject NUL bytes in socket host names
+
+From: Jorg Sowa
+Upstream: https://github.com/php/php-src/commit/233f7691383aef8fc9a26687c79c09d0d1a7edc0
+Adaptation: PHP 7 lacks zend_argument_value_error(), RETURN_THROWS() and Z_PARAM_PATH_OR_NULL(). The guards use php_error_docref(E_WARNING) + RETURN_FALSE, and addressinfo lookup checks the parsed strings with CHECK_NULL_PATH().
+
+diff --git a/ext/sockets/conversions.c b/ext/sockets/conversions.c
+--- a/ext/sockets/conversions.c
++++ b/ext/sockets/conversions.c
+@@ -554,6 +554,11 @@
+ 	zend_string			*addr_str, *tmp_addr_str;
+ 
+ 	addr_str = zval_get_tmp_string((zval *) zaddr_str, &tmp_addr_str);
++	if (CHECK_NULL_PATH(ZSTR_VAL(addr_str), ZSTR_LEN(addr_str))) {
++		do_from_zval_err(ctx, "%s", "must not contain any null bytes");
++		zend_tmp_string_release(tmp_addr_str);
++		return;
++	}
+ 	res = php_set_inet_addr(&saddr, ZSTR_VAL(addr_str), ctx->sock);
+ 	if (res) {
+ 		memcpy(inaddr, &saddr.sin_addr, sizeof saddr.sin_addr);
+@@ -604,6 +609,11 @@
+ 	zend_string			*addr_str, *tmp_addr_str;
+ 
+ 	addr_str = zval_get_tmp_string((zval *) zaddr_str, &tmp_addr_str);
++	if (CHECK_NULL_PATH(ZSTR_VAL(addr_str), ZSTR_LEN(addr_str))) {
++		do_from_zval_err(ctx, "%s", "must not contain any null bytes");
++		zend_tmp_string_release(tmp_addr_str);
++		return;
++	}
+ 	res = php_set_inet6_addr(&saddr6, ZSTR_VAL(addr_str), ctx->sock);
+ 	if (res) {
+ 		memcpy(addr6, &saddr6.sin6_addr, sizeof saddr6.sin6_addr);
+diff --git a/ext/sockets/sockets.c b/ext/sockets/sockets.c
+--- a/ext/sockets/sockets.c
++++ b/ext/sockets/sockets.c
+@@ -1542,6 +1542,11 @@
+ 			sin6.sin6_family = AF_INET6;
+ 			sin6.sin6_port   = htons((unsigned short int)port);
+ 
++			if (CHECK_NULL_PATH(addr, addr_len)) {
++				php_error_docref(NULL, E_WARNING, "Address must not contain any null bytes");
++				RETURN_FALSE;
++			}
++
+ 			if (! php_set_inet6_addr(&sin6, addr, php_sock)) {
+ 				RETURN_FALSE;
+ 			}
+@@ -1560,6 +1565,11 @@
+ 
+ 			sin.sin_family = AF_INET;
+ 			sin.sin_port   = htons((unsigned short int)port);
++
++			if (CHECK_NULL_PATH(addr, addr_len)) {
++				php_error_docref(NULL, E_WARNING, "Address must not contain any null bytes");
++				RETURN_FALSE;
++			}
+ 
+ 			if (! php_set_inet_addr(&sin, addr, php_sock)) {
+ 				RETURN_FALSE;
+@@ -1660,6 +1670,11 @@
+ 				sa->sin_family = AF_INET;
+ 				sa->sin_port = htons((unsigned short) port);
+ 
++				if (CHECK_NULL_PATH(addr, addr_len)) {
++					php_error_docref(NULL, E_WARNING, "Address must not contain any null bytes");
++					RETURN_FALSE;
++				}
++
+ 				if (! php_set_inet_addr(sa, addr, php_sock)) {
+ 					RETURN_FALSE;
+ 				}
+@@ -1674,6 +1689,11 @@
+ 
+ 				sa->sin6_family = AF_INET6;
+ 				sa->sin6_port = htons((unsigned short) port);
++
++				if (CHECK_NULL_PATH(addr, addr_len)) {
++					php_error_docref(NULL, E_WARNING, "Address must not contain any null bytes");
++					RETURN_FALSE;
++				}
+ 
+ 				if (! php_set_inet6_addr(sa, addr, php_sock)) {
+ 					RETURN_FALSE;
+@@ -1939,6 +1959,11 @@
+ 			sin.sin_family = AF_INET;
+ 			sin.sin_port = htons((unsigned short) port);
+ 
++			if (CHECK_NULL_PATH(addr, addr_len)) {
++				php_error_docref(NULL, E_WARNING, "Address must not contain any null bytes");
++				RETURN_FALSE;
++			}
++
+ 			if (! php_set_inet_addr(&sin, addr, php_sock)) {
+ 				RETURN_FALSE;
+ 			}
+@@ -1954,6 +1979,11 @@
+ 			memset(&sin6, 0, sizeof(sin6));
+ 			sin6.sin6_family = AF_INET6;
+ 			sin6.sin6_port = htons((unsigned short) port);
++
++			if (CHECK_NULL_PATH(addr, addr_len)) {
++				php_error_docref(NULL, E_WARNING, "Address must not contain any null bytes");
++				RETURN_FALSE;
++			}
+ 
+ 			if (! php_set_inet6_addr(&sin6, addr, php_sock)) {
+ 				RETURN_FALSE;
+@@ -2576,6 +2606,15 @@
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS(), "S|sa", &hostname, &service, &service_len, &zhints) == FAILURE) {
+ 		RETURN_NULL();
++	}
++
++	if (CHECK_NULL_PATH(ZSTR_VAL(hostname), ZSTR_LEN(hostname))) {
++		php_error_docref(NULL, E_WARNING, "Hostname must not contain any null bytes");
++		RETURN_FALSE;
++	}
++	if (service != NULL && CHECK_NULL_PATH(service, service_len)) {
++		php_error_docref(NULL, E_WARNING, "Service must not contain any null bytes");
++		RETURN_FALSE;
+ 	}
+ 
+ 	if (zhints) {

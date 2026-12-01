@@ -1,0 +1,18 @@
+GH-25464: keep readbuflen in sync after a read filter is flushed
+
+From: David Carlier
+Upstream: https://github.com/php/php-src/commit/e726c945e2161dce925e8c7ae0ba52577fb9de0f
+
+diff --git a/main/streams/filter.c b/main/streams/filter.c
+--- a/main/streams/filter.c
++++ b/main/streams/filter.c
+@@ -458,7 +458,8 @@
+ 		}
+ 		if (flushed_size > (stream->readbuflen - stream->writepos)) {
+ 			/* Grow the buffer */
+-			stream->readbuf = perealloc(stream->readbuf, stream->writepos + flushed_size + stream->chunk_size, stream->is_persistent);
++			stream->readbuflen = stream->writepos + flushed_size + stream->chunk_size;
++			stream->readbuf = perealloc(stream->readbuf, stream->readbuflen, stream->is_persistent);
+ 		}
+ 		while ((bucket = inp->head)) {
+ 			memcpy(stream->readbuf + stream->writepos, bucket->buf, bucket->buflen);

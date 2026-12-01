@@ -1,0 +1,37 @@
+GH-25628: SOAP DTD node must not be matched as an element
+
+From: Jakub Zelenka
+Upstream: https://github.com/php/php-src/commit/7d0baa8ae035620eee1b1f6187b3668cbfa3ac62
+Adaptation: The node_is_equal_ex()/attr_is_equal_ex() type checks from this commit are already shipped in 0215; only the get_node_with_attribute_ex() and to_xml_user() hunks are needed here. Test fixtures dtd_named_like_root_* except the WSDL import variants were already added by 0215.
+
+diff --git a/ext/soap/php_encoding.c b/ext/soap/php_encoding.c
+--- a/ext/soap/php_encoding.c
++++ b/ext/soap/php_encoding.c
+@@ -615,8 +615,12 @@
+ 		}
+ 		if (Z_TYPE(return_value) == IS_STRING) {
+ 			xmlDocPtr doc = soap_xmlParseMemory(Z_STRVAL(return_value), Z_STRLEN(return_value));
+-			if (doc && doc->children) {
+-				ret = xmlDocCopyNode(doc->children, parent->doc, 1);
++			if (doc) {
++				/* Skip a DOCTYPE or processing instruction before the root. */
++				xmlNodePtr root = xmlDocGetRootElement(doc);
++				if (root) {
++					ret = xmlDocCopyNode(root, parent->doc, 1);
++				}
+ 			}
+ 			xmlFreeDoc(doc);
+ 		}
+diff --git a/ext/soap/php_xml.c b/ext/soap/php_xml.c
+--- a/ext/soap/php_xml.c
++++ b/ext/soap/php_xml.c
+@@ -337,6 +337,9 @@
+ 			if (node==NULL) {
+ 				return NULL;
+ 			}
++		} else if (node->type != XML_ELEMENT_NODE) {
++			node = node->next;
++			continue;
+ 		}
+ 
+ 		attr = get_attribute_ex(node->properties, attribute, attr_ns);

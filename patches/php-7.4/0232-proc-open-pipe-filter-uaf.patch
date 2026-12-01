@@ -1,0 +1,81 @@
+Fix use-after-free when proc_open() pipe is closed from its user filter
+
+From: Jakub Zelenka
+Upstream: https://github.com/php/php-src/commit/5da200e66196b1af63d84134cf8112bf119cfc43
+Adaptation: Adapted to PHP 7 APIs: zend_bool/int loop variable, no RETURN_THROWS(); proc_close() warns and returns -1.
+
+diff --git a/ext/standard/proc_open.c b/ext/standard/proc_open.c
+--- a/ext/standard/proc_open.c
++++ b/ext/standard/proc_open.c
+@@ -162,6 +162,12 @@
+ }
+ /* }}} */
+ 
++static zend_bool proc_open_pipe_must_not_close(const zend_resource *pipe)
++{
++	const php_stream *stream = (const php_stream*)pipe->ptr;
++	return stream != NULL && (stream->flags & PHP_STREAM_FLAG_NO_FCLOSE) != 0;
++}
++
+ /* {{{ proc_open_rsrc_dtor */
+ static void proc_open_rsrc_dtor(zend_resource *rsrc)
+ {
+@@ -174,18 +180,24 @@
+ 	int waitpid_options = 0;
+ 	pid_t wait_pid;
+ #endif
++	zend_bool pipe_kept_open = 0;
+ 
+ 	/* Close all handles to avoid a deadlock */
+ 	for (i = 0; i < proc->npipes; i++) {
+ 		if (proc->pipes[i] != 0) {
+-			GC_DELREF(proc->pipes[i]);
+-			zend_list_close(proc->pipes[i]);
++			if (proc_open_pipe_must_not_close(proc->pipes[i])) {
++				zend_list_delete(proc->pipes[i]);
++				pipe_kept_open = 1;
++			} else {
++				GC_DELREF(proc->pipes[i]);
++				zend_list_close(proc->pipes[i]);
++			}
+ 			proc->pipes[i] = 0;
+ 		}
+ 	}
+ 
+ #ifdef PHP_WIN32
+-	if (FG(pclose_wait)) {
++	if (FG(pclose_wait) && !pipe_kept_open) {
+ 		WaitForSingleObject(proc->childHandle, INFINITE);
+ 	}
+ 	GetExitCodeProcess(proc->childHandle, &wstatus);
+@@ -198,7 +210,7 @@
+ 
+ #elif HAVE_SYS_WAIT_H
+ 
+-	if (!FG(pclose_wait)) {
++	if (!FG(pclose_wait) || pipe_kept_open) {
+ 		waitpid_options = WNOHANG;
+ 	}
+ 	do {
+@@ -272,6 +284,7 @@
+ {
+ 	zval *zproc;
+ 	struct php_process_handle *proc;
++	int i;
+ 
+ 	ZEND_PARSE_PARAMETERS_START(1, 1)
+ 		Z_PARAM_RESOURCE(zproc)
+@@ -279,6 +292,13 @@
+ 
+ 	if ((proc = (struct php_process_handle *)zend_fetch_resource(Z_RES_P(zproc), "process", le_proc_open)) == NULL) {
+ 		RETURN_FALSE;
++	}
++
++	for (i = 0; i < proc->npipes; i++) {
++		if (proc->pipes[i] != 0 && proc_open_pipe_must_not_close(proc->pipes[i])) {
++			php_error_docref(NULL, E_WARNING, "Cannot close the process, as one of its pipes must not be manually closed");
++			RETURN_LONG(-1);
++		}
+ 	}
+ 
+ 	FG(pclose_wait) = 1;
