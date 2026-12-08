@@ -1,0 +1,18 @@
+GH-26084: OOB read in sqlite3 authorizer for short ATTACH names
+
+From: lazerg
+Upstream: https://github.com/php/php-src/commit/49a85e3343969b682de98c7bdf5355a3c6194953
+Adaptation: The PHP 7 authorizer names the filename parameter arg3 (8.x uses arg1); the 8.x-only NULL guard is not backported.
+
+diff --git a/ext/sqlite3/sqlite3.c b/ext/sqlite3/sqlite3.c
+--- a/ext/sqlite3/sqlite3.c
++++ b/ext/sqlite3/sqlite3.c
+@@ -2063,7 +2063,7 @@
+ 	switch (access_type) {
+ 		case SQLITE_ATTACH:
+ 		{
+-			if (memcmp(arg3, ":memory:", sizeof(":memory:")) && *arg3) {
++			if (strcmp(arg3, ":memory:") != 0 && *arg3) {
+ 				if (strncmp(arg3, "file:", 5) == 0) {
+ 					/* starts with "file:" */
+ 					if (!arg3[5]) {

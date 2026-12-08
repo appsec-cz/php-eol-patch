@@ -1,0 +1,21 @@
+GH-26143: out-of-bounds access in xml_parse_into_struct() on unbalanced end tags
+
+From: David Carlier
+Upstream: https://github.com/php/php-src/commit/8e30dbffc16cdd484a5a3b745aedcbc09217d9b6
+Adaptation: PHP 7 uses _xml_endElementHandler() and zend_string_release_ex(tag_name, 0) (0 rather than false); the guard is otherwise identical.
+
+diff --git a/ext/xml/xml.c b/ext/xml/xml.c
+--- a/ext/xml/xml.c
++++ b/ext/xml/xml.c
+@@ -834,6 +834,11 @@
+ 			zval_ptr_dtor(&retval);
+ 		}
+ 
++		if (parser->level <= 0) {
++			zend_string_release_ex(tag_name, 0);
++			return;
++		}
++
+ 		if (!Z_ISUNDEF(parser->data)) {
+ 			zval tag;
+ 

@@ -1,0 +1,20 @@
+GH-24729: use-after-free in ReflectionClass::setStaticPropertyValue()
+
+From: Lazizbek Ergashev
+Upstream: https://github.com/php/php-src/commit/6adafff3bb342654cd72adfd1f786233f7a3761c
+Adaptation: PHP 7.3's zend_assign_to_variable() takes three arguments (no strict flag); 7.3 has no Z_ISREF block, so the ZVAL_DEREF() line is kept.
+
+diff --git a/ext/reflection/php_reflection.c b/ext/reflection/php_reflection.c
+--- a/ext/reflection/php_reflection.c
++++ b/ext/reflection/php_reflection.c
+@@ -3887,8 +3887,8 @@
+ 		return;
+ 	}
+ 	ZVAL_DEREF(variable_ptr);
+-	zval_ptr_dtor(variable_ptr);
+-	ZVAL_COPY(variable_ptr, value);
++	Z_TRY_ADDREF_P(value);
++	zend_assign_to_variable(variable_ptr, value, IS_TMP_VAR);
+ }
+ /* }}} */
+ 

@@ -1,0 +1,33 @@
+GH-24729: use-after-free in ReflectionClass::setStaticPropertyValue()
+
+From: Lazizbek Ergashev
+Upstream: https://github.com/php/php-src/commit/6adafff3bb342654cd72adfd1f786233f7a3761c
+Adaptation: PHP 7.4 tests prop_info->type directly instead of ZEND_TYPE_IS_SET(); the change itself is identical to upstream.
+
+diff --git a/ext/reflection/php_reflection.c b/ext/reflection/php_reflection.c
+--- a/ext/reflection/php_reflection.c
++++ b/ext/reflection/php_reflection.c
+@@ -3900,21 +3900,12 @@
+ 		return;
+ 	}
+ 
+-	if (Z_ISREF_P(variable_ptr)) {
+-		zend_reference *ref = Z_REF_P(variable_ptr);
+-		variable_ptr = Z_REFVAL_P(variable_ptr);
+-
+-		if (!zend_verify_ref_assignable_zval(ref, value, 0)) {
+-			return;
+-		}
+-	}
+-
+ 	if (prop_info->type && !zend_verify_property_type(prop_info, value, 0)) {
+ 		return;
+ 	}
+ 
+-	zval_ptr_dtor(variable_ptr);
+-	ZVAL_COPY(variable_ptr, value);
++	Z_TRY_ADDREF_P(value);
++	zend_assign_to_variable(variable_ptr, value, IS_TMP_VAR, 0);
+ 
+ }
+ /* }}} */

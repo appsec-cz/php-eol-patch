@@ -451,3 +451,74 @@ Verification (2026-12-01):
   exception case was removed from the 7.3 `msgfmt_format_reentrant_setpattern.phpt`
   because PHP 7 forbids throwing from `__toString()`. Child PHP commands in the
   proc_open tests pass `-d pcre.jit=0` to avoid a macOS 27 run-tests crash.
+
+
+## Upstream review (2026-12-08)
+
+Four additional fixes from newer php-src commits were backported to both EOL
+branches. Each patch was dry-run and then applied in numeric order to a clean
+official source tree; no fuzz, offsets, or rejects were reported.
+
+| Patch | Upstream | Issue | Notes |
+| --- | --- | --- | --- |
+| 0237 | 8e30dbffc16c | GH-26143 | `xml_parse_into_struct()` resets the parser level and reallocates the tag stack while Expat still holds elements from a previous partial `xml_parse()`; the pending end tags then reach the end-element handler with `parser->level <= 0`, freeing a negative stack index and decrementing the level below zero. The handler now releases the decoded tag name and returns once the level has underflowed. PHP 7 adaptation: the 7.x handler is `_xml_endElementHandler()` and releases with `zend_string_release_ex(tag_name, 0)` instead of the 8.x `false`. |
+| 0238 | 08ca0c0d54ca | GH-25989 | The peer name of an unnamed (never bound) AF_UNIX client was read past the kernel-initialized `sl` bytes of `struct sockaddr_un`, so `stream_socket_accept()` and `stream_socket_recvfrom()` could report uninitialized memory. The path is now bounded by `sl`, and an unnamed peer reports an empty name. Upstream itself describes this as a code-quality fix rather than a security fix, because all reads stayed within PHP's own stack. No PHP 7 adaptation needed. |
+| 0239 | 49a85e334396 | GH-26084 | The sqlite3 ATTACH authorizer compared the file name against `":memory:"` with `memcmp(..., sizeof(":memory:"))`, reading nine bytes even for shorter file names such as the empty string — an out-of-bounds read reachable under `open_basedir`. The comparison now uses `strcmp()`, which stops at the NUL. PHP 7 adaptation: 7.x names the file-name parameter `arg3` (8.x uses `arg1`); the 8.x-only NULL guard was not backported. |
+| 0240 | 6adafff3bb34 | GH-24729 | Use-after-free in `ReflectionClass::setStaticPropertyValue()`: the old static value was released before the new one was written, so a destructor running during the release could rebind the property (for example `A::$x = &$z` after `unset($y)`), freeing the reference that the reflected write then targeted. The write now goes through `zend_assign_to_variable()`, which copies the new value before releasing the old one. The 7.4 patch removes the now-redundant `Z_ISREF` block (including `zend_verify_ref_assignable_zval()`); the 7.3 patch keeps its `ZVAL_DEREF()` line and uses the three-argument `zend_assign_to_variable()`. Verified with AddressSanitizer on both branches. |
+
+Behavior changes:
+
+- `xml_parse_into_struct()` called after a partial `xml_parse()` no longer
+  corrupts the heap when the previous parse left unclosed elements; the stale
+  end tags are ignored.
+- Peer names reported for unnamed AF_UNIX clients are now empty strings instead
+  of uninitialized stack memory.
+- `ReflectionClass::setStaticPropertyValue()` applies the new value before
+  releasing the old one, so a destructor that rebinds the property can no
+  longer leave the engine writing into freed memory. Code without destructor
+  side effects behaves as before.
+
+Upstream fixes reviewed but not backported (2026-12-08), classified as
+hardening or correctness rather than security:
+
+- `126976d7a244` (GH-25957, hash): segfault when a stream finalizes the
+  `HashContext` during `hash_update_stream()` or `hash_update_file()`.
+- `32fc4dcc612f` (dns_get_mx): parses the MX exchange past the record RDATA.
+- `04d4653e6644` (dns_get_record): reads A-record bytes past a short RDATA.
+
+Verification (2026-12-08):
+
+- Full series: 53 patches for 7.3.33 and 50 for 7.4.33 applied in numeric
+  order to clean official source archives with verified SHA-256 hashes, using
+  `patch -f -F 0 -p1 --no-backup-if-mismatch`; zero fuzz, offsets, or rejects.
+- Both branches built with CLI, libxml/XML, sqlite3, and zlib enabled (CGI,
+  PHPdbg, and PEAR disabled). Environment-only adaptations were required on
+  macOS 27 with the Xcode-beta SDK; none of them are part of the shipped
+  patches: `LIBS=-lresolv`; `--with-iconv` pointing at the SDK libiconv (7.3
+  additionally needed a staging directory because its configure does not
+  accept `.tbd` stubs); a `PHP_PHARCMD_SETTINGS` override with `pcre.jit=0`
+  for the `phar.phar` bootstrap, because PCRE JIT cannot allocate executable
+  memory in this environment; `-Wno-incompatible-function-pointer-types` for
+  7.3 `pdo_sqlite` under the newer clang; and a three-argument `readdir_r()`
+  call in 7.3 `main/reentrancy.c`, because the newer SDK declares the
+  deprecated POSIX prototype while the 7.3 configure probe still selects the
+  old two-argument call.
+- Targeted PHPTs: all four new tests pass on both branches. The 7.4 run also
+  passes the full GH-24729 test including the typed-property part; the 7.3
+  test keeps only the untyped part because typed static properties are 7.4+.
+  Existing static-property reflection regressions pass as well (7.4: 5/5
+  including `ReflectionClass_setStaticPropertyValue_003`, which 7.3 does not
+  have; 7.3: 4/4 plus the GH-24729 part-1 test).
+- Sweeps of `ext/xml/tests` and `ext/sqlite3/tests` plus the AF_UNIX peer
+  test: 7.3 passed 166 of 174 with 8 skips and no failures. The 7.4 sweep's
+  only failure was `sqlite3_defensive.phpt`, a pre-existing environment
+  issue: `PRAGMA writable_schema` returns `int(0)` instead of `int(1)` under
+  the system SQLite 3.54.0, and the test does not exercise the ATTACH
+  authorizer.
+- GH-24729 was verified with AddressSanitizer on both branches. Because PHP's
+  own allocator hides the use-after-free from ASAN, the proof of concept was
+  run with `USE_ZEND_ALLOC=0`. Before the fix, both branches reported a
+  heap-use-after-free (READ of size 4 in `zend_gc_delref` via
+  `zend_objects_store_del` from `zim_reflection_class_setStaticPropertyValue()`);
+  after the fix, the proof of concept and the tests pass with no sanitizer
+  report.
