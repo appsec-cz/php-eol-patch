@@ -1,0 +1,35 @@
+GH-26180: SQLGetCursorName() length is not clamped before ZVAL_STRINGL()
+
+From: Calvin Buckley
+Upstream: https://github.com/php/php-src/commit/258cc09a8297d12f7fea1dbfd2c2245ba50bc15b
+Adaptation: zend_strnlen() is static in PHP 7.x, so a file-local pdo_odbc_strnlen() helper is added; the reported length is clamped to the stack buffer size before ZVAL_STRINGL().
+diff --git a/ext/pdo_odbc/odbc_stmt.c b/ext/pdo_odbc/odbc_stmt.c
+--- a/ext/pdo_odbc/odbc_stmt.c
++++ b/ext/pdo_odbc/odbc_stmt.c
+@@ -34,6 +34,17 @@
+ 	PDO_ODBC_CONV_FAIL
+ };
+ 
++static size_t pdo_odbc_strnlen(const char *s, size_t maxlen)
++{
++	size_t len = 0;
++
++	while (len < maxlen && s[len] != '\0') {
++		len++;
++	}
++
++	return len;
++}
++
+ static int pdo_odbc_sqltype_is_unicode(pdo_odbc_stmt *S, SWORD sqltype)
+ {
+ 	if (!S->assume_utf8) return 0;
+@@ -825,7 +836,7 @@
+ 			rc = SQLGetCursorName(S->stmt, buf, sizeof(buf), &len);
+ 
+ 			if (rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO) {
+-				ZVAL_STRINGL(val, buf, len);
++				ZVAL_STRINGL(val, buf, pdo_odbc_strnlen(buf, sizeof(buf)));
+ 				return 1;
+ 			}
+ 			pdo_odbc_stmt_error("SQLGetCursorName");

@@ -1,0 +1,32 @@
+GH-24777: free cached chunks before failing on memory_limit
+
+From: Lazizbek Ergashev
+Upstream: https://github.com/php/php-src/commit/e15749f17f6e897692b54636ed9ae6423552b61d
+Adaptation: The 8.x ZEND_ASSERT() and the !heap->fallible condition do not exist in PHP 7.x; the loop is inserted between the GC retry block and the hard-limit check.
+diff --git a/Zend/zend_alloc.c b/Zend/zend_alloc.c
+--- a/Zend/zend_alloc.c
++++ b/Zend/zend_alloc.c
+@@ -365,6 +365,7 @@
+ }
+ 
+ static ZEND_COLD ZEND_NORETURN void zend_out_of_memory(void);
++static void zend_mm_chunk_free(zend_mm_heap *heap, void *addr, size_t size);
+ 
+ /* CVE-2026-109618 backport: instead of zend_bailout() from inside the
+  * allocator (which abandons request memory in a half-initialized state),
+@@ -487,6 +488,15 @@
+ 				*did_gc = 1;
+ 			}
+ 		}
++		/* Cached chunks are free memory but are counted in real_size */
++		while (gc && heap->cached_chunks &&
++		       (heap->limit < heap->real_size || add_size > heap->limit - heap->real_size)) {
++			zend_mm_chunk *p = heap->cached_chunks;
++			heap->cached_chunks = p->next;
++			zend_mm_chunk_free(heap, p, ZEND_MM_CHUNK_SIZE);
++			heap->cached_chunks_count--;
++			heap->real_size -= ZEND_MM_CHUNK_SIZE;
++		}
+ 		if (add_size > heap->hard_limit - heap->real_size) {
+ 			zend_mm_hard_limit_error(heap, add_size ZEND_FILE_LINE_RELAY_CC);
+ 		}

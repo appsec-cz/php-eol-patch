@@ -1,0 +1,89 @@
+GH-26170: use-after-free reading entity references after the doctype was removed
+
+From: Ilia Alshanetsky
+Upstream: https://github.com/php/php-src/commit/8094e08e3322aa48023c4393c112b1c383610426
+Adaptation: PHP 7.x lacks the upstream entity-reference synchronization: the two helpers are added and php_libxml_node_free() gains an XML_DTD_NODE case that detaches doc->intSubset/doc->extSubset before syncing (upstream only asserts this precondition, which does not hold on the 7.x replaceChild path); <libxml/entities.h> is included for xmlGetDocEntity(). References in detached subtrees are not re-pointed (out of scope, same as the 8.4 branch).
+diff --git a/ext/libxml/libxml.c b/ext/libxml/libxml.c
+--- a/ext/libxml/libxml.c
++++ b/ext/libxml/libxml.c
+@@ -36,6 +36,7 @@
+ 
+ #include <libxml/parser.h>
+ #include <libxml/parserInternals.h>
++#include <libxml/entities.h>
+ #include <libxml/tree.h>
+ #include <libxml/uri.h>
+ #include <libxml/xmlerror.h>
+@@ -183,6 +184,45 @@
+ 	return -1;
+ }
+ 
++static void php_libxml_sync_entity_reference(xmlDocPtr doc, xmlNodePtr reference)
++{
++	xmlEntityPtr entity = xmlGetDocEntity(doc, reference->name);
++	reference->children = (xmlNodePtr) entity;
++	reference->last = (xmlNodePtr) entity;
++	reference->content = entity ? entity->content : NULL;
++}
++
++static void php_libxml_sync_entity_references(xmlDocPtr doc)
++{
++	xmlNodePtr node = doc->children;
++
++	while (node != NULL) {
++		if (node->type == XML_ENTITY_REF_NODE) {
++			php_libxml_sync_entity_reference(doc, node);
++		} else if (node->type == XML_ELEMENT_NODE) {
++			for (xmlAttrPtr attr = node->properties; attr != NULL; attr = attr->next) {
++				for (xmlNodePtr child = attr->children; child != NULL; child = child->next) {
++					if (child->type == XML_ENTITY_REF_NODE) {
++						php_libxml_sync_entity_reference(doc, child);
++					}
++				}
++			}
++			if (node->children != NULL) {
++				node = node->children;
++				continue;
++			}
++		}
++
++		while (node->next == NULL) {
++			node = node->parent;
++			if (node == NULL || node == (xmlNodePtr) doc) {
++				return;
++			}
++		}
++		node = node->next;
++	}
++}
++
+ static void php_libxml_node_free(xmlNodePtr node)
+ {
+ 	if(node) {
+@@ -210,6 +250,26 @@
+ 				}
+ 				xmlFree(node);
+ 				break;
++			case XML_DTD_NODE: {
++				xmlDtdPtr dtd = (xmlDtdPtr) node;
++
++				if (dtd->doc != NULL) {
++					/* Detach first: xmlGetDocEntity() only consults
++					 * doc->intSubset/doc->extSubset (verified in libxml2
++					 * entities.c), so while the DTD is still registered the
++					 * sync would re-point references at entities that are
++					 * about to be freed. */
++					if (dtd->doc->intSubset == dtd) {
++						dtd->doc->intSubset = NULL;
++					}
++					if (dtd->doc->extSubset == dtd) {
++						dtd->doc->extSubset = NULL;
++					}
++					php_libxml_sync_entity_references(dtd->doc);
++				}
++				xmlFreeNode(node);
++				break;
++			}
+ 			case XML_NAMESPACE_DECL:
+ 				if (node->ns) {
+ 					xmlFreeNs(node->ns);

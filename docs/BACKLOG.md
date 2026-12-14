@@ -522,3 +522,50 @@ Verification (2026-12-08):
   `zend_objects_store_del` from `zim_reflection_class_setStaticPropertyValue()`);
   after the fix, the proof of concept and the tests pass with no sanitizer
   report.
+
+
+## Upstream review (2026-12-14)
+
+Seven additional fixes from newer php-src commits were backported to both EOL
+branches. Each patch was dry-run and then applied in numeric order to a clean
+official source tree; no fuzz, offsets, or rejects were reported.
+
+| Patch | Upstream | Issue | Notes |
+| --- | --- | --- | --- |
+| 0241 | 8094e08e3322 | GH-26170 | libxml: use-after-free reading entity references after the DTD was removed. Adds two sync helpers and a new `XML_DTD_NODE` case in `php_libxml_node_free()` that detaches `intSubset`/`extSubset` before re-pointing references; 7.x lacks the sync machinery 8.x has, and upstream only asserts the DTD is already detached, which does not hold on 7.x's `replaceChild()` path. Also adds `#include <libxml/entities.h>`. References inside detached or cloned subtrees are out of scope, matching the accepted 8.4 backport. |
+| 0242 | a11e7190a6fc | GH-26171 | dom: `replaceChild()` on a doctype left a stale `intSubset`, so `$doc->doctype` wrapped a freed DTD (use-after-free) and shutdown could double-free. Backports the security half only: clear `intSubset`/`extSubset` in `dom_node_replace_child()` after `xmlReplaceNode()`. The upstream register-subset correctness half and its test are omitted because that test expects an exception 7.x does not raise. |
+| 0243 | 0aad6ca5c644 | — | phar: `Phar::webPhar()` hung forever on an empty or truncated static file, because the serve loop only broke when `position` reached `uncompressed_filesize`. The loop is now bounded by the file size and breaks when a read returns `<= 0` (`ssize_t got`). |
+| 0244 | 258cc09a8297 | GH-26180 | pdo_odbc: `SQLGetCursorName()` may report a total length larger than the 256-byte buffer, and the reported length was passed unchecked to `ZVAL_STRINGL()` (out-of-bounds stack read). The length is now clamped with a file-local `pdo_odbc_strnlen()` helper, because 7.x has no usable `zend_strnlen`. |
+| 0245 | e15749f17f6e | GH-24777 | Zend: cached chunks were counted in `real_size`, so a huge allocation could falsely hit `memory_limit` (a bogus OOM) even when free memory was available. `zend_mm_check_limit()` now frees cached chunks before failing. Robustness only, no corruption. The 8.x-only `ZEND_ASSERT`/`!heap->fallible` guards were not backported. |
+| 0246 | 6d0a311620f3 | — | intl: `IntlDateFormatter::formatObject()` crashed with a NULL dereference in ICU for an invalid locale. An `isBogus()` guard now rejects the locale with `U_ILLEGAL_ARGUMENT_ERROR` before it is used. |
+| 0247 | db0a1c759c70 | — | Zend: INI value lengths used `int`, which overflowed for values of 2 GiB or more (heap overflow reachable through `parse_ini_file()`). Lengths are widened to `size_t` with range guards. 7.x ships pre-generated `zend_ini_parser.c`/`zend_ini_scanner.c`, so the generated files are hand-edited (no bison/re2c regeneration); an inline `(unsigned int)x != x` check stands in for 8.x's `ZEND_IN_RANGE_OF`. The `parse_ini_string()` `INT_MAX` guard is kept, a narrower change than upstream. |
+
+Behavior changes:
+
+- `Phar::webPhar()` returns instead of hanging on an empty or truncated static file.
+- `IntlDateFormatter::formatObject()` returns `false` with `U_ILLEGAL_ARGUMENT_ERROR` for an invalid locale instead of crashing.
+- INI parsing accepts values of 2 GiB or more on 64-bit builds instead of overflowing; the `parse_ini_string()` size guard is unchanged.
+- The libxml/DOM fixes remove use-after-free paths only; no intended behavior change.
+
+Upstream fixes reviewed but not backported (2026-12-14), classified as
+hardening, correctness, or not applicable:
+
+- `3b77e27a132d` and `4005358f7047` (gd): non-finite angle and `imagelayereffect()` validation — input-validation hardening; libgd clips glyph writes, so there is no corruption path.
+- `e67ce4337774` (pack): `pack()` numeric-value validation — correctness/TypeError strictness; 7.x's bounded scalar coercion does not overflow.
+- `2fd697ad7613` (openssl): `SSL_CTX` leak on TLS setup retry — a pure leak, no use-after-free.
+- `f7cc4e55ff3e` (array): reading the last key from the last live slot — 7.x already scans past tombstones; not applicable.
+- `c041d1d50490` (Zend): per-thread `zend_strtod` cache leak — 7.x caches are process-global and freed at shutdown; not applicable.
+- `9c54bcb1be54` (phar): releasing an entry on open failure — 7.x `efree()`s an emalloc'd `char*`, which is correct; the bug exists only after the PHP 8 `zend_string` refactor; not applicable.
+- `b631d45958e1` (streams): not throwing over a pending exception — the 8.x error-mode code is absent in 7.x; not applicable.
+- `fa41216860b5` (lsphp): NULL `doc_root` — 7.x `doc_root` is a `char*` with an explicit NULL guard; the 8.x `zend_string` pattern is absent; not applicable.
+- `0422e488ec9d` (pdo_odbc): declared-size allocation for long columns — 7.x uses safe block-wise fetching, and the 8.x bug came from a fix that was never backported; not applicable.
+- The lexbor HTML-parser series (DOM processing instructions and comments) — 7.x DOM uses the libxml2 HTML parser, not lexbor; not applicable.
+
+Verification (2026-12-14):
+
+- Full series: 60 patches for 7.3.33 and 57 for 7.4.33 applied in numeric order to clean official source archives with verified SHA-256 hashes; zero fuzz, offsets, or rejects.
+- Both branches built with CLI, libxml/XML, sqlite3, zlib, and (for the intl test) ICU 79 enabled. Environment-only adaptations were required on macOS 27 with the Xcode-beta SDK; none are part of the shipped patches: `LIBS=-lresolv`; `--with-iconv` pointing at the SDK libiconv (7.3 additionally needed a staging directory); a `PHP_PHARCMD_SETTINGS` override with `pcre.jit=0` for the `phar.phar` bootstrap; `-Wno-incompatible-function-pointer-types` for 7.3 `pdo_sqlite`; a three-argument `readdir_r()` in 7.3 `main/reentrancy.c`; and `PKG_CONFIG_PATH` pointing at Homebrew `icu4c@79` for the intl-enabled 7.4 test build.
+- Targeted PHPTs: all new tests pass where their extension is built. 0241 (`entity_reference_stale_04`), 0242 (`replaceChild_doctype_non_doctype`), 0245 (`gh24777`), and 0247 (`parse_ini_string_over_2gib`) pass on both branches; the 2 GiB INI test's quoted, typed, and expanded cases all pass, confirming the `size_t` widening at runtime. 0246 (`dateformat_formatObject_invalid_locale`) passes on the intl-enabled 7.4 build; for 7.3 it is source-verified (same guard, identical code change) because the 7.3 intl build was not performed.
+- 0243 (`webphar_empty_file`) and 0244 (`gh26180`) skip locally for environment reasons: `webPhar()` needs an HTTP request context (CGI), which the `--disable-cgi` builds do not provide, and the pdo_odbc test needs a live SQL Server DSN. Both fixes were verified by code review against the upstream diffs and upstream CI; the 0244 upstream test carries an `XFAIL` for SQL Server rejecting long cursor names.
+- Sweeps of `ext/dom/tests` plus `ext/standard/tests/general_functions`: 7.4 was clean (501 tests, 454 run, 47 skipped, 0 failed). 7.3 had four failures (`DOMDocument_loadXML_error1`, `DOMDocument_load_error1`, `bug43364`, `bug80268`), all pre-existing libxml2-version environment issues: the same four tests fail identically on a tree without 0241-0247 (7.3 plus only the 2026-12-08 batch), so they are not regressions from this batch (477 passed, 50 skipped).
+- Test adaptations for 7.x: the 7.3 `gh24777` test passes `cmd_args` as a string, because 7.3's `php_cli_server.inc` interpolates it while 7.4/8.x spread an array; the 0242 test keeps only the first two `DOMDocument` blocks (the 8.4+ `Dom\XMLDocument`/`Dom\HTMLDocument` blocks are dropped); the 0246 test drops the trailing `intl_get_error_message()`/`U_ZERO_ERROR` assertion, because 7.x intl does not clear the error state on success the way 8.x does.

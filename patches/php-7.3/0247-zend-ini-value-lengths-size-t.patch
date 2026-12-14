@@ -1,0 +1,93 @@
+Zend: use size_t for INI value lengths
+
+From: Ilia Alshanetsky
+Upstream: https://github.com/php/php-src/commit/db0a1c759c705ec71f678c6e4314fc25a46b19d5
+Adaptation: PHP 7.x ships pre-generated Zend/zend_ini_parser.c and Zend/zend_ini_scanner.c, so the generated files are edited directly (the .y/.l sources are untouched). ZEND_IN_RANGE_OF() does not exist in 7.x, so an inline (unsigned int)x != x range check is used. The parse_ini_string() INT_MAX guard in basic_functions.c is kept (upstream removed it).
+diff --git a/Zend/zend_ini_parser.c b/Zend/zend_ini_parser.c
+--- a/Zend/zend_ini_parser.c
++++ b/Zend/zend_ini_parser.c
+@@ -187,7 +187,7 @@
+ */
+ static void zend_ini_add_string(zval *result, zval *op1, zval *op2)
+ {
+-	int length, op1_len;
++	size_t length, op1_len;
+ 
+ 	if (Z_TYPE_P(op1) != IS_STRING) {
+ 		/* ZEND_ASSERT(!Z_REFCOUNTED_P(op1)); */
+@@ -200,12 +200,12 @@
+ 			ZVAL_STR(op1, zval_get_string_func(op1));
+ 		}
+ 	}
+-	op1_len = (int)Z_STRLEN_P(op1);
++	op1_len = Z_STRLEN_P(op1);
+ 
+ 	if (Z_TYPE_P(op2) != IS_STRING) {
+ 		convert_to_string(op2);
+ 	}
+-	length = op1_len + (int)Z_STRLEN_P(op2);
++	length = op1_len + Z_STRLEN_P(op2);
+ 
+ 	ZVAL_NEW_STR(result, zend_string_extend(Z_STR_P(op1), length, ZEND_SYSTEM_INI));
+ 	memcpy(Z_STRVAL_P(result) + op1_len, Z_STRVAL_P(op2), Z_STRLEN_P(op2) + 1);
+diff --git a/Zend/zend_ini_scanner.c b/Zend/zend_ini_scanner.c
+--- a/Zend/zend_ini_scanner.c
++++ b/Zend/zend_ini_scanner.c
+@@ -153,7 +153,7 @@
+ 	return type;                                                   \
+ }
+ 
+-static inline int convert_to_number(zval *retval, const char *str, const int str_len)
++static inline int convert_to_number(zval *retval, const char *str, const size_t str_len)
+ {
+ 	zend_uchar type;
+ 	int overflow;
+@@ -173,7 +173,7 @@
+ 	return FAILURE;
+ }
+ 
+-static void zend_ini_copy_typed_value(zval *retval, const int type, const char *str, int len)
++static void zend_ini_copy_typed_value(zval *retval, const int type, const char *str, size_t len)
+ {
+ 	switch (type) {
+ 		case BOOL_FALSE:
+@@ -284,6 +284,10 @@
+ 		return FAILURE;
+ 	}
+ 
++	if ((unsigned int)size != size) {
++		return FAILURE;
++	}
++
+ 	if (init_ini_scanner(scanner_mode, fh) == FAILURE) {
+ 		zend_file_handle_dtor(fh);
+ 		return FAILURE;
+@@ -299,13 +303,17 @@
+ */
+ int zend_ini_prepare_string_for_scanning(char *str, int scanner_mode)
+ {
+-	int len = (int)strlen(str);
++	size_t len = strlen(str);
++
++	if ((unsigned int)len != len) {
++		return FAILURE;
++	}
+ 
+ 	if (init_ini_scanner(scanner_mode, NULL) == FAILURE) {
+ 		return FAILURE;
+ 	}
+ 
+-	yy_scan_buffer(str, len);
++	yy_scan_buffer(str, (unsigned int)len);
+ 
+ 	return SUCCESS;
+ }
+@@ -313,7 +321,7 @@
+ 
+ /* {{{ zend_ini_escape_string()
+  */
+-static void zend_ini_escape_string(zval *lval, char *str, int len, char quote_type)
++static void zend_ini_escape_string(zval *lval, char *str, size_t len, char quote_type)
+ {
+ 	register char *s, *t;
+ 	char *end;

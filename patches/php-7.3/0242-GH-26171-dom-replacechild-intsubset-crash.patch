@@ -1,0 +1,27 @@
+GH-26171: crash when replaceChild() replaces the doctype with a non-doctype node
+
+From: Ilia Alshanetsky
+Upstream: https://github.com/php/php-src/commit/a11e7190a6fcfed757969f7e7ade4788532f3d50
+Adaptation: Only the security-relevant half is backported: dom_node_replace_child() clears doc->intSubset/doc->extSubset after xmlReplaceNode(). The upstream register-subset correctness half and its test are omitted because PHP 7.x lacks the corresponding exception.
+diff --git a/ext/dom/node.c b/ext/dom/node.c
+--- a/ext/dom/node.c
++++ b/ext/dom/node.c
+@@ -1153,6 +1153,18 @@
+ 			}
+ 			xmlReplaceNode(oldchild, newchild);
+ 			dom_reconcile_ns(nodep->doc, newchild);
++			if ((oldchild->type == XML_DTD_NODE ||
++			     oldchild->type == XML_DOCUMENT_TYPE_NODE) &&
++			    newchild->type != XML_DTD_NODE &&
++			    newchild->type != XML_DOCUMENT_TYPE_NODE &&
++			    nodep == (xmlNodePtr) nodep->doc && nodep->doc != NULL) {
++				if (nodep->doc->intSubset == (xmlDtdPtr) oldchild) {
++					nodep->doc->intSubset = NULL;
++				}
++				if (nodep->doc->extSubset == (xmlDtdPtr) oldchild) {
++					nodep->doc->extSubset = NULL;
++				}
++			}
+ 		}
+ 		DOM_RET_OBJ(oldchild, &ret, intern);
+ 		return;

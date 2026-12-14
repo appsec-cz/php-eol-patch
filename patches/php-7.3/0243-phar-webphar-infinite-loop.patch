@@ -1,0 +1,40 @@
+phar: avoid infinite loop in Phar::webPhar() on empty static files
+
+From: Ho Hoang Phu
+Upstream: https://github.com/php/php-src/commit/0aad6ca5c644dfacebc4f719a67644d24e93df49
+Adaptation: PHP 7.x adaptation: got becomes ssize_t (php_stream_read() returns size_t there); the 8.x uint32_t position type and casts are unnecessary because uncompressed_filesize is uint32_t in 7.x.
+diff --git a/ext/phar/phar_object.c b/ext/phar/phar_object.c
+--- a/ext/phar/phar_object.c
++++ b/ext/phar/phar_object.c
+@@ -137,7 +137,7 @@
+ 	const char *cwd;
+ 	zend_syntax_highlighter_ini syntax_highlighter_ini;
+ 	sapi_header_line ctr = {0};
+-	size_t got;
++	ssize_t got;
+ 	zval dummy;
+ 	size_t name_len;
+ 	zend_file_handle file_handle;
+@@ -195,16 +195,14 @@
+ 			position = 0;
+ 			phar_seek_efp(info, 0, SEEK_SET, 0, 1);
+ 
+-			do {
++			while (position < info->uncompressed_filesize) {
+ 				got = php_stream_read(fp, buf, MIN(8192, info->uncompressed_filesize - position));
+-				if (got > 0) {
+-					PHPWRITE(buf, got);
+-					position += got;
+-					if (position == (zend_off_t) info->uncompressed_filesize) {
+-						break;
+-					}
++				if (got <= 0) {
++					break;
+ 				}
+-			} while (1);
++				PHPWRITE(buf, got);
++				position += got;
++			}
+ 
+ 			zend_bailout();
+ 		case PHAR_MIME_PHP:
