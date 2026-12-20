@@ -1,0 +1,19 @@
+Standard: do not split UTF-8 sequences at line breaks in quoted_printable_encode()
+
+Upstream: https://github.com/php/php-src/commit/0d99245798d7
+Adaptation: Direct port; the loop condition is identical in 7.3.33 and 7.4.33.
+diff --git a/ext/standard/quot_print.c b/ext/standard/quot_print.c
+index b4b0549..753435a 100644
+--- a/ext/standard/quot_print.c
++++ b/ext/standard/quot_print.c
+@@ -161,8 +161,8 @@ PHPAPI zend_string *php_quot_print_encode(const unsigned char *str, size_t lengt
+ 			lp = 0;
+ 		} else {
+ 			if (iscntrl (c) || (c == 0x7f) || (c & 0x80) || (c == '=') || ((c == ' ') && (*str == '\015'))) {
+-				if ((((lp+= 3) > PHP_QPRINT_MAXL) && (c <= 0x7f))
+-            || ((c > 0x7f) && (c <= 0xdf) && ((lp + 3) > PHP_QPRINT_MAXL))
++				if ((((lp+= 3) > PHP_QPRINT_MAXL) && (c <= 0xbf || c > 0xf4))
++            || ((c > 0xbf) && (c <= 0xdf) && ((lp + 3) > PHP_QPRINT_MAXL))
+             || ((c > 0xdf) && (c <= 0xef) && ((lp + 6) > PHP_QPRINT_MAXL))
+             || ((c > 0xef) && (c <= 0xf4) && ((lp + 9) > PHP_QPRINT_MAXL))) {
+ 					*d++ = '=';
