@@ -1,0 +1,22 @@
+Zend: fix use-after-free in zend_compile_const_decl() under opcache (GH-25302)\n\nFrom: Nicolas Grekas\nUpstream: https://github.com/php/php-src/commit/b3a8e07fe561f8300ba7a68c10a3bfd75ccdcf7a\nAdaptation: Direct port; the zend_compile_const_decl() tail is identical in 7.3.33/7.4.33. No test is ported: the upstream commit adds none, and the race requires a second thread/process interning the string into OPcache shared memory between the two intern attempts.\ndiff --git a/Zend/zend_compile.c b/Zend/zend_compile.c
+index 776ad6b..3eef0e5 100644
+--- a/Zend/zend_compile.c
++++ b/Zend/zend_compile.c
+@@ -6763,12 +6763,15 @@ void zend_compile_const_decl(zend_ast *ast) /* {{{ */
+ 			}
+ 		}
+ 
++		/* Register before the literal takes the name: interning it there may
++		 * release it, when opcache has put the same string in shared memory
++		 * since the call above. */
++		zend_register_seen_symbol(name, ZEND_SYMBOL_CONST);
++
+ 		name_node.op_type = IS_CONST;
+ 		ZVAL_STR(&name_node.u.constant, name);
+ 
+ 		zend_emit_op(NULL, ZEND_DECLARE_CONST, &name_node, &value_node);
+-
+-		zend_register_seen_symbol(name, ZEND_SYMBOL_CONST);
+ 	}
+ }
+ /* }}}*/
