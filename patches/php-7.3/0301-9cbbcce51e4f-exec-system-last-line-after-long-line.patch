@@ -1,0 +1,18 @@
+Standard: exec()/system() no longer truncate a final line after a long line
+
+Upstream: https://github.com/php/php-src/commit/9cbbcce51e4f
+Adaptation: Direct port; the php_exec() buffer-growth branch is identical in 7.3.33 and 7.4.33.
+diff --git a/ext/standard/exec.c b/ext/standard/exec.c
+index 0591dcf..ad92f71 100644
+--- a/ext/standard/exec.c
++++ b/ext/standard/exec.c
+@@ -137,7 +137,8 @@ PHPAPI int php_exec(int type, char *cmd, zval *array, zval *return_value)
+ 					buf = erealloc(buf, buflen);
+ 					b = buf + bufl;
+ 				} else {
+-					b += bufl;
++					bufl += b - buf;
++					b = buf + bufl;
+ 				}
+ 				continue;
+ 			} else if (b != buf) {
