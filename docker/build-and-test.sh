@@ -81,6 +81,6 @@ sapi/cli/php -v
 
 if [ "$#" -gt 0 ]; then
     cp -R "/repo/tests/php-$series/." .
-    TEST_PHP_EXECUTABLE="$PWD/sapi/cli/php" \
+    TEST_PHP_EXECUTABLE="$PWD/sapi/cli/php" TEST_FPM_RUN_AS_ROOT=1 \
         sapi/cli/php run-tests.php -q "$@"
 fi
