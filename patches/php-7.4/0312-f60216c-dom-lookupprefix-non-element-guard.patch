@@ -1,0 +1,18 @@
+ext/dom: Guard namespace prefix lookup for non-element nodes
+
+Upstream: https://github.com/php/php-src/commit/f60216c
+Adaptation: 7.x has no dom_locate_a_namespace_prefix() helper; the lookup
+is inline in dom_node_lookup_prefix(). Guard the xmlSearchNsByHref() call
+on lookupp->type == XML_ELEMENT_NODE (the same guard upstream puts at the
+entry of dom_locate_a_namespace_prefix()).
+--- a/ext/dom/node.c
++++ b/ext/dom/node.c
+@@ -1569,7 +1569,7 @@
+ 				lookupp =  nodep->parent;
+ 		}
+ 
+-		if (lookupp != NULL) {
++		if (lookupp != NULL && lookupp->type == XML_ELEMENT_NODE) {
+ 			nsptr = xmlSearchNsByHref(lookupp->doc, lookupp, (xmlChar *) uri);
+ 			if (nsptr && nsptr->prefix != NULL) {
+ 				RETURN_STRING((char *) nsptr->prefix);
