@@ -1,0 +1,18 @@
+session: prevent fixed SID from upload progress when use_only_cookies is On (GH-22113)
+
+From: Jorg Sowa
+Upstream: https://github.com/php/php-src/commit/6393bde658d1041ed0b7e9534d0a857fe773669e
+Adaptation: Straight port of the one-line guard in php_session_rfc1867_callback(); the comment-only hunk in php_session_start() is cosmetic and is left out.
+diff --git a/ext/session/session.c b/ext/session/session.c
+index 52b9da3..84550e5 100644
+--- a/ext/session/session.c
++++ b/ext/session/session.c
+@@ -3193,7 +3193,7 @@ static int php_session_rfc1867_callback(unsigned int event, void *event_data, vo
+ 			if (data->name && data->value && value_len) {
+ 				size_t name_len = strlen(data->name);
+ 
+-				if (name_len == progress->sname_len && memcmp(data->name, PS(session_name), name_len) == 0) {
++				if (!PS(use_only_cookies) && name_len == progress->sname_len && memcmp(data->name, PS(session_name), name_len) == 0) {
+ 					zval_ptr_dtor(&progress->sid);
+ 					ZVAL_STRINGL(&progress->sid, (*data->value), value_len);
+ 				} else if (name_len == strlen(PS(rfc1867_name)) && memcmp(data->name, PS(rfc1867_name), name_len + 1) == 0) {
