@@ -1,0 +1,16 @@
+Filter: filter_var_array() applies filter options held by reference
+
+Upstream: https://github.com/php/php-src/commit/1cdfa4dacd6c
+Adaptation: Direct port; php_filter_array_handler() has the same shape in 7.3.33 and 7.4.33. Test uses --SKIPIF-- (filter is built statically in the Docker harness) and a classic closure for 7.3.
+diff --git a/ext/filter/filter.c b/ext/filter/filter.c
+index 987e3e7..b740cff 100644
+--- a/ext/filter/filter.c
++++ b/ext/filter/filter.c
+@@ -703,6 +703,7 @@ static void php_filter_array_handler(zval *input, zval *op, zval *return_value,
+ 			} else {
+ 				zval nval;
+ 				ZVAL_DEREF(tmp);
++				ZVAL_DEREF(arg_elm);
+ 				ZVAL_DUP(&nval, tmp);
+ 				php_filter_call(&nval, -1, arg_elm, 0, FILTER_REQUIRE_SCALAR);
+ 				if (EG(exception)) {
