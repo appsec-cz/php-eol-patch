@@ -1,0 +1,13 @@
+sapi/fpm: fix access.format over-read on an unterminated %{ (GH-26205)\n\nFrom: Woody\nUpstream: https://github.com/php/php-src/commit/9aa9d4c93bbb007795b51bd1f9679638cfc764c4\nAdaptation: Direct port; the placeholder check in fpm_log_write() is identical in 7.3.33/7.4.33.\ndiff --git a/sapi/fpm/fpm/fpm_log.c b/sapi/fpm/fpm/fpm_log.c
+index a09e80a..08bb62d 100644
+--- a/sapi/fpm/fpm/fpm_log.c
++++ b/sapi/fpm/fpm/fpm_log.c
+@@ -425,7 +425,7 @@ int fpm_log_write(char *log_format) /* {{{ */
+ 							}
+ 							s++;
+ 						}
+-						if (s[1] == '\0') {
++						if (*s == '\0' || s[1] == '\0') {
+ 							zlog(ZLOG_WARNING, "missing closing embrace in the access.format");
+ 							return -1;
+ 						}
