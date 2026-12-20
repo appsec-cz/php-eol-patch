@@ -1,0 +1,19 @@
+Zend: stop unpacking a Traversable into a by-ref parameter when the error handler throws
+
+Upstream: https://github.com/php/php-src/commit/36d8455b0acd
+Adaptation: PHP 7.3 has no Traversable unpacking in ZEND_SEND_UNPACK (arrays only), so this is 7.4 only. The upstream array-branch hunk targets the 8.x refactored SEND_UNPACK; in 7.4 only the Traversable branch has the by-ref warning, so the EG(exception) break is applied there.
+diff --git a/Zend/zend_vm_def.h b/Zend/zend_vm_def.h
+index d362b01..18265aa 100644
+--- a/Zend/zend_vm_def.h
++++ b/Zend/zend_vm_def.h
+@@ -5040,6 +5040,10 @@ ZEND_VM_C_LABEL(send_again):
+ 					);
+ 				}
+ 
++				if (UNEXPECTED(EG(exception) != NULL)) {
++					break;
++				}
++
+ 				ZVAL_DEREF(arg);
+ 				Z_TRY_ADDREF_P(arg);
+ 
