@@ -1,0 +1,29 @@
+Zlib: close the duplicated fd when gzdopen() rejects the mode in compress.zlib://
+
+Upstream: https://github.com/php/php-src/commit/cd4025196199
+Adaptation: Direct port; the php_stream_gzopen() failure path is identical in 7.3.33 and 7.4.33. Test uses --SKIPIF-- (zlib is built statically in the Docker harness) and a classic closure for 7.3.
+diff --git a/ext/zlib/zlib_fopen_wrapper.c b/ext/zlib/zlib_fopen_wrapper.c
+index 433ba15..e03cbe1 100644
+--- a/ext/zlib/zlib_fopen_wrapper.c
++++ b/ext/zlib/zlib_fopen_wrapper.c
+@@ -134,9 +134,10 @@ php_stream *php_stream_gzopen(php_stream_wrapper *wrapper, const char *path, con
+ 		php_socket_t fd;
+ 
+ 		if (SUCCESS == php_stream_cast(innerstream, PHP_STREAM_AS_FD, (void **) &fd, REPORT_ERRORS)) {
++			int gz_fd = dup(fd);
+ 			self = emalloc(sizeof(*self));
+ 			self->stream = innerstream;
+-			self->gz_file = gzdopen(dup(fd), mode);
++			self->gz_file = gzdopen(gz_fd, mode);
+ 
+ 			if (self->gz_file) {
+ 				zval *zlevel = context ? php_stream_context_get_option(context, "zlib", "level") : NULL;
+@@ -151,6 +152,8 @@ php_stream *php_stream_gzopen(php_stream_wrapper *wrapper, const char *path, con
+ 				}
+ 
+ 				gzclose(self->gz_file);
++			} else if (gz_fd >= 0) {
++				close(gz_fd);
+ 			}
+ 
+ 			efree(self);
