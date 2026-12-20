@@ -1,0 +1,46 @@
+ext/mysqlnd: fix crash after metadata EOF failure on prepared statements
+
+From: Ilia Alshanetsky
+Upstream: https://github.com/php/php-src/commit/e56ffb1b66decd2851624f41ed6c3d50070bebfe
+Adaptation: PHP 7.x has the same memset(stmt, 0, ...) reset in mysqlnd_stmt_prepare_read_eof() and mysqlnd_query_read_result_set_header(). Drop the reset (which also zeroed the method table, so the next error_info access dereferenced NULL) and keep the statement intact, freeing only the result. Generated against the post-0223 tree: the release lines 0223 added before the memset are dropped again, since they existed only to make the reset safe; in 7.3 the result->conn/memory_pool release is kept because 7.3 free_result_contents() frees only buffers, and mnd_efree() is kept because free_result_contents() does not free the result structure itself. Upstream tests require the PHP 8.x mysqli fake_server.inc harness, absent in 7.x; verified by compilation only.
+diff --git a/ext/mysqlnd/mysqlnd_ps.c b/ext/mysqlnd/mysqlnd_ps.c
+index 0813ba8..8c5f05a 100644
+--- a/ext/mysqlnd/mysqlnd_ps.c
++++ b/ext/mysqlnd/mysqlnd_ps.c
+@@ -373,16 +373,8 @@ mysqlnd_stmt_prepare_read_eof(MYSQLND_STMT * s)
+ 	if (FAIL == (ret = PACKET_READ(conn, &fields_eof))) {
+ 		if (stmt->result) {
+ 			stmt->result->m.free_result_contents(stmt->result);
+-			/* The memset() below resets the statement, so release what it still owns first. */
+-			conn->m->free_reference(conn);
+-			mnd_efree(stmt->execute_cmd_buffer.buffer);
+-			/* XXX: This will crash, because we will null also the methods.
+-				But seems it happens in extreme cases or doesn't. Should be fixed by exporting a function
+-				(from mysqlnd_driver.c?) to do the reset.
+-				This bad handling is also in mysqlnd_result.c
+-			*/
+-			memset(stmt, 0, sizeof(MYSQLND_STMT_DATA));
+-			stmt->state = MYSQLND_STMT_INITTED;
++			mnd_efree(stmt->result);
++			stmt->result = NULL;
+ 		}
+ 	} else {
+ 		UPSERT_STATUS_SET_SERVER_STATUS(stmt->upsert_status, fields_eof.server_status);
+diff --git a/ext/mysqlnd/mysqlnd_result.c b/ext/mysqlnd/mysqlnd_result.c
+index 4dcaf12..407d438 100644
+--- a/ext/mysqlnd/mysqlnd_result.c
++++ b/ext/mysqlnd/mysqlnd_result.c
+@@ -521,13 +521,6 @@ mysqlnd_query_read_result_set_header(MYSQLND_CONN_DATA * conn, MYSQLND_STMT * s)
+ 						conn->current_result = NULL;
+ 					} else {
+ 						stmt->result = NULL;
+-						/* XXX: This will crash, because we will null also the methods.
+-							But seems it happens in extreme cases or doesn't. Should be fixed by exporting a function
+-							(from mysqlnd_driver.c?) to do the reset.
+-							This is done also in mysqlnd_ps.c
+-						*/
+-						memset(stmt, 0, sizeof(*stmt));
+-						stmt->state = MYSQLND_STMT_INITTED;
+ 					}
+ 				} else {
+ 					DBG_INF_FMT("warnings=%u server_status=%u", fields_eof.warning_count, fields_eof.server_status);
