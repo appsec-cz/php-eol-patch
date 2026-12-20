@@ -57,6 +57,7 @@ done
     --with-zip \
     --enable-intl \
     --enable-bcmath \
+    --enable-fpm \
     --with-gettext \
     --enable-soap \
     --with-zlib \
