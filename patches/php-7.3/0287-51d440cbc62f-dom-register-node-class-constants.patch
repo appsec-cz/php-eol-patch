@@ -1,0 +1,25 @@
+ext/dom: resolve constants of a node class when registering it
+
+From: Ilia Alshanetsky
+Upstream: https://github.com/php/php-src/commit/51d440cbc62f
+Adaptation: 7.3.33/7.4.33 PHP_METHOD(domdocument, registerNodeClass) has no abstract-class check and no zend_argument_value_error(); the abstract case throws a plain Error and returns false, and a failed zend_update_class_constants() returns with the pending exception (7.x zend_update_class_constants() also evaluates property defaults, as upstream relies on). The Dom\ namespace cases of the upstream test are not applicable in 7.x.
+diff --git a/ext/dom/document.c b/ext/dom/document.c
+index 0e15e7a..393e8d9 100644
+--- a/ext/dom/document.c
++++ b/ext/dom/document.c
+@@ -2245,6 +2245,15 @@ PHP_METHOD(domdocument, registerNodeClass)
+ 	}
+ 
+ 	if (ce == NULL || instanceof_function(ce, basece)) {
++		if (ce != NULL) {
++			if (UNEXPECTED(ce->ce_flags & (ZEND_ACC_ABSTRACT | ZEND_ACC_EXPLICIT_ABSTRACT_CLASS))) {
++				zend_throw_error(NULL, "must not be an abstract class");
++				RETURN_FALSE;
++			}
++			if (UNEXPECTED(zend_update_class_constants(ce) != SUCCESS)) {
++				return;
++			}
++		}
+ 		DOM_GET_OBJ(docp, id, xmlDocPtr, intern);
+ 		dom_set_doc_classmap(intern->document, basece, ce);
+ 		RETURN_TRUE;
