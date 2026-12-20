@@ -1,0 +1,62 @@
+filter: bound php_zval_filter_recursive() nesting depth
+
+From: Eyüp Can Akman
+Upstream: https://github.com/php/php-src/commit/fa8a9d1ca996c6954a4220e8c3b4e84234bbc2ad
+Adaptation: PHP 7.x has no zend.max_allowed_stack_size / zend_call_stack_overflowed() / RETURN_THROWS(). An explicit depth parameter (limit 256) raises E_ERROR instead of overflowing the C stack, and the EG(exception) early exits from the upstream commit are ported with a plain return in the void php_filter_array_handler().
+diff --git a/ext/filter/filter.c b/ext/filter/filter.c
+index 987e3e7..b2811ce 100644
+--- a/ext/filter/filter.c
++++ b/ext/filter/filter.c
+@@ -499,11 +499,18 @@ static unsigned int php_sapi_filter(int arg, char *var, char **val, size_t val_l
+ }
+ /* }}} */
+ 
+-static void php_zval_filter_recursive(zval *value, zend_long filter, zend_long flags, zval *options, char *charset, zend_bool copy) /* {{{ */
++/* PHP 7.x has no zend.max_allowed_stack_size; bound the C recursion directly. */
++#define PHP_FILTER_MAX_RECURSION_DEPTH 256
++
++static void php_zval_filter_recursive(zval *value, zend_long filter, zend_long flags, zval *options, char *charset, zend_bool copy, unsigned int depth) /* {{{ */
+ {
+ 	if (Z_TYPE_P(value) == IS_ARRAY) {
+ 		zval *element;
+ 
++		if (UNEXPECTED(depth > PHP_FILTER_MAX_RECURSION_DEPTH)) {
++			zend_error(E_ERROR, "filter_var: maximum array nesting depth exceeded");
++		}
++
+ 		if (Z_IS_RECURSIVE_P(value)) {
+ 			return;
+ 		}
+@@ -513,7 +520,11 @@ static void php_zval_filter_recursive(zval *value, zend_long filter, zend_long f
+ 			ZVAL_DEREF(element);
+ 			if (Z_TYPE_P(element) == IS_ARRAY) {
+ 				SEPARATE_ARRAY(element);
+-				php_zval_filter_recursive(element, filter, flags, options, charset, copy);
++				php_zval_filter_recursive(element, filter, flags, options, charset, copy, depth + 1);
++				if (EG(exception)) {
++					Z_UNPROTECT_RECURSION_P(value);
++					return;
++				}
+ 			} else {
+ 				php_zval_filter(element, filter, flags, options, charset, copy);
+ 			}
+@@ -646,7 +657,7 @@ static void php_filter_call(zval *filtered, zend_long filter, zval *filter_args,
+ 			}
+ 			return;
+ 		}
+-		php_zval_filter_recursive(filtered, filter, filter_flags, options, charset, copy);
++		php_zval_filter_recursive(filtered, filter, filter_flags, options, charset, copy, 0);
+ 		return;
+ 	}
+ 	if (filter_flags & FILTER_REQUIRE_ARRAY) {
+@@ -705,6 +716,10 @@ static void php_filter_array_handler(zval *input, zval *op, zval *return_value,
+ 				ZVAL_DEREF(tmp);
+ 				ZVAL_DUP(&nval, tmp);
+ 				php_filter_call(&nval, -1, arg_elm, 0, FILTER_REQUIRE_SCALAR);
++				if (EG(exception)) {
++					zval_ptr_dtor(&nval);
++					return;
++				}
+ 				zend_hash_update(Z_ARRVAL_P(return_value), arg_key, &nval);
+ 			}
+ 		} ZEND_HASH_FOREACH_END();
