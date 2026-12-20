@@ -1,0 +1,65 @@
+Zend: protect string from error handler freeing it in try_string_offset
+
+Upstream: https://github.com/php/php-src/commit/febae1c
+Adaptation: 8.x uses is_numeric_string_ex() with a trailing_data out-param and
+warns "Illegal string offset" only for leading-numeric strings with trailing data.
+7.x is_numeric_string(..., -1) already warns "A non well formed numeric value
+encountered" for those, so the port parses with allow_errors=1, re-checks with
+allow_errors=0 to detect trailing data, takes the offset from the lval, and
+guards both warning sites with the refcount dance. JIT helper part is not
+ported: 7.x has no ext/opcache/jit/zend_jit_helpers.c try_string_offset.
+diff --git a/Zend/zend_execute.c b/Zend/zend_execute.c
+index 35cf24e..502dab8 100644
+--- a/Zend/zend_execute.c
++++ b/Zend/zend_execute.c
+@@ -2409,14 +2409,39 @@ try_string_offset:
+ 			switch (Z_TYPE_P(dim)) {
+ 				/* case IS_LONG: */
+ 				case IS_STRING:
+-					if (IS_LONG == is_numeric_string(Z_STRVAL_P(dim), Z_STRLEN_P(dim), NULL, NULL, -1)) {
+-						break;
++					if (IS_LONG == is_numeric_string(Z_STRVAL_P(dim), Z_STRLEN_P(dim), &offset, NULL, 1)) {
++						if (IS_LONG != is_numeric_string(Z_STRVAL_P(dim), Z_STRLEN_P(dim), NULL, NULL, 0)) {
++							/* The string may be destroyed while throwing the warning.
++							 * Temporarily increase the refcount to detect this situation. */
++							zend_string *str = Z_STR_P(container);
++							if (!(GC_FLAGS(str) & IS_STR_INTERNED)) {
++								GC_ADDREF(str);
++							}
++							zend_error(E_WARNING, "Illegal string offset '%s'", Z_STRVAL_P(dim));
++							if (!(GC_FLAGS(str) & IS_STR_INTERNED) && UNEXPECTED(GC_DELREF(str) == 0)) {
++								zend_string_efree(str);
++								ZVAL_NULL(result);
++								return;
++							}
++						}
++						goto string_offset_ready;
+ 					}
+ 					if (type == BP_VAR_IS) {
+ 						ZVAL_NULL(result);
+ 						return;
+ 					}
++					/* The string may be destroyed while throwing the warning.
++					 * Temporarily increase the refcount to detect this situation. */
++					zend_string *str = Z_STR_P(container);
++					if (!(GC_FLAGS(str) & IS_STR_INTERNED)) {
++						GC_ADDREF(str);
++					}
+ 					zend_error(E_WARNING, "Illegal string offset '%s'", Z_STRVAL_P(dim));
++					if (!(GC_FLAGS(str) & IS_STR_INTERNED) && UNEXPECTED(GC_DELREF(str) == 0)) {
++						zend_string_efree(str);
++						ZVAL_NULL(result);
++						return;
++					}
+ 					break;
+ 				case IS_UNDEF:
+ 					ZVAL_UNDEFINED_OP2();
+@@ -2441,6 +2466,8 @@ try_string_offset:
+ 			offset = Z_LVAL_P(dim);
+ 		}
+ 
++string_offset_ready:
++
+ 		if (UNEXPECTED(Z_STRLEN_P(container) < ((offset < 0) ? -(size_t)offset : ((size_t)offset + 1)))) {
+ 			if (type != BP_VAR_IS) {
+ 				zend_error(E_NOTICE, "Uninitialized string offset: " ZEND_LONG_FMT, offset);
