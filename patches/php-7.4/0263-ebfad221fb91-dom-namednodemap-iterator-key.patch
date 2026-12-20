@@ -1,0 +1,14 @@
+ext/dom: fix crash in named node map iterator key() without a current item\n\nFrom: Ilia Alshanetsky\nUpstream: https://github.com/php/php-src/commit/ebfad221fb91123b48e8ddd13b9e161c7b815ec8\nAdaptation: PHP 7.x php_dom_iterator_current_key() has no objmap->ht branch; it calls Z_DOMOBJ_P() unconditionally in the non-NodeList case. Z_DOMOBJ_P() expands to Z_OBJ_P() on the zval, so key() on an empty/exhausted iterator (curobj == IS_UNDEF) dereferenced garbage. Guard on Z_TYPE(iterator->curobj) == IS_OBJECT and return NULL otherwise, matching the upstream intent.\ndiff --git a/ext/dom/dom_iterators.c b/ext/dom/dom_iterators.c
+index 7483235..0e4d600 100644
+--- a/ext/dom/dom_iterators.c
++++ b/ext/dom/dom_iterators.c
+@@ -161,6 +161,9 @@ static void php_dom_iterator_current_key(zend_object_iterator *iter, zval *key)
+ 
+ 	if (instanceof_function(Z_OBJCE_P(object), dom_nodelist_class_entry)) {
+ 		ZVAL_LONG(key, iter->index);
++	} else if (Z_TYPE(iterator->curobj) != IS_OBJECT) {
++		/* key() on an empty or exhausted iterator: there is no current item */
++		ZVAL_NULL(key);
+ 	} else {
+ 		dom_object *intern = Z_DOMOBJ_P(&iterator->curobj);
+ 
