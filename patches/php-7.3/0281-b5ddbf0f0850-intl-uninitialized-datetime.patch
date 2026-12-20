@@ -1,0 +1,23 @@
+ext/intl: fix crash when formatting an uninitialized DateTime (#25878)\n\nFrom: hohphu8\nUpstream: https://github.com/php/php-src/commit/b5ddbf0f0850f3e00ad6b83b2f1118970e52a87f\nAdaptation: Direct port. intl_datetime_decompose() is identical in 7.3.33/7.4.33 and datetime->time is NULL for an uninitialized DateTime in 7.x as well.\ndiff --git a/ext/intl/common/common_date.cpp b/ext/intl/common/common_date.cpp
+index ca73269..cac6b71 100644
+--- a/ext/intl/common/common_date.cpp
++++ b/ext/intl/common/common_date.cpp
+@@ -136,9 +136,17 @@ U_CFUNC int intl_datetime_decompose(zval *z, double *millis, TimeZone **tz,
+ 			return FAILURE;
+ 		}
+ 
++		zval_ptr_dtor(&zfuncname);
+ 		datetime = Z_PHPDATE_P(z);
++		if (!datetime->time) {
++			spprintf(&message, 0, "%s: the %s object is not properly "
++					"initialized", func, ZSTR_VAL(Z_OBJCE_P(z)->name));
++			intl_errors_set(err, U_ILLEGAL_ARGUMENT_ERROR,
++				message, 1);
++			efree(message);
++			return FAILURE;
++		}
+ 		*millis = U_MILLIS_PER_SECOND * (double)Z_LVAL(retval) + (datetime->time->us / 1000);
+-		zval_ptr_dtor(&zfuncname);
+ 	}
+ 
+ 	if (tz) {
