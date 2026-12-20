@@ -72,7 +72,8 @@ done
     --with-external-gd \
     --with-bz2 \
     --with-sodium \
-    --enable-opcache
+    --enable-opcache \
+    --enable-tokenizer
 
 make -j"$(nproc)" >/build/make.log 2>&1
 make install >/build/install.log 2>&1
