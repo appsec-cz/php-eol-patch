@@ -1,0 +1,95 @@
+Fix GH-25528: retain the Phar OpenSSL signing key
+
+From: Artem Ukrainskiy
+Upstream: https://github.com/php/php-src/commit/9af71942c6610852dd6350cf19e278628c8b5b60
+Adaptation: Direct port with 7.x signatures: setSignatureAlgorithm() uses zend_parse_parameters_ex(..., "l|S!") and phar_flush() takes extra arguments; the globals change from char*/uint32_t to a zend_string * released in PHP_RSHUTDOWN_FUNCTION(phar).
+diff --git a/ext/phar/phar.c b/ext/phar/phar.c
+index 44e40d9..dbed2d5 100644
+--- a/ext/phar/phar.c
++++ b/ext/phar/phar.c
+@@ -3556,6 +3556,11 @@ PHP_RSHUTDOWN_FUNCTION(phar) /* {{{ */
+ 		PHAR_G(cwd_init) = 0;
+ 	}
+ 
++	if (PHAR_G(openssl_privatekey)) {
++		zend_string_release(PHAR_G(openssl_privatekey));
++		PHAR_G(openssl_privatekey) = NULL;
++	}
++
+ 	PHAR_G(request_done) = 1;
+ 	return SUCCESS;
+ }
+diff --git a/ext/phar/phar_internal.h b/ext/phar/phar_internal.h
+index f4dcaea..e2ed9f2 100644
+--- a/ext/phar/phar_internal.h
++++ b/ext/phar/phar_internal.h
+@@ -179,8 +179,7 @@ ZEND_BEGIN_MODULE_GLOBALS(phar)
+ 	char*       cwd;
+ 	uint32_t    cwd_len;
+ 	int         cwd_init;
+-	char        *openssl_privatekey;
+-	uint32_t    openssl_privatekey_len;
++	zend_string *openssl_privatekey;
+ 	/* phar_get_archive cache */
+ 	char*       last_phar_name;
+ 	uint32_t    last_phar_name_len;
+diff --git a/ext/phar/phar_object.c b/ext/phar/phar_object.c
+index cba0ded..aab93bb 100644
+--- a/ext/phar/phar_object.c
++++ b/ext/phar/phar_object.c
+@@ -3036,8 +3036,8 @@ PHP_METHOD(Phar, setDefaultStub)
+ PHP_METHOD(Phar, setSignatureAlgorithm)
+ {
+ 	zend_long algo;
+-	char *error, *key = NULL;
+-	size_t key_len = 0;
++	char *error;
++	zend_string *key = NULL;
+ 
+ 	PHAR_ARCHIVE_OBJECT();
+ 
+@@ -3047,7 +3047,7 @@ PHP_METHOD(Phar, setSignatureAlgorithm)
+ 		return;
+ 	}
+ 
+-	if (zend_parse_parameters_ex(ZEND_PARSE_PARAMS_QUIET, ZEND_NUM_ARGS(), "l|s", &algo, &key, &key_len) != SUCCESS) {
++	if (zend_parse_parameters_ex(ZEND_PARSE_PARAMS_QUIET, ZEND_NUM_ARGS(), "l|S!", &algo, &key) != SUCCESS) {
+ 		return;
+ 	}
+ 
+@@ -3068,8 +3068,10 @@ PHP_METHOD(Phar, setSignatureAlgorithm)
+ 			}
+ 			phar_obj->archive->sig_flags = (php_uint32)algo;
+ 			phar_obj->archive->is_modified = 1;
+-			PHAR_G(openssl_privatekey) = key;
+-			PHAR_G(openssl_privatekey_len) = key_len;
++			if (PHAR_G(openssl_privatekey)) {
++				zend_string_release(PHAR_G(openssl_privatekey));
++			}
++			PHAR_G(openssl_privatekey) = key ? zend_string_copy(key) : NULL;
+ 
+ 			phar_flush(phar_obj->archive, 0, 0, 0, &error);
+ 			if (error) {
+diff --git a/ext/phar/util.c b/ext/phar/util.c
+index d05f8ca..f8d1a8e 100644
+--- a/ext/phar/util.c
++++ b/ext/phar/util.c
+@@ -1836,7 +1836,7 @@ int phar_create_signature(phar_archive_data *phar, php_stream *fp, char **signat
+ 			EVP_PKEY *key;
+ 			EVP_MD_CTX *md_ctx;
+ 
+-			in = BIO_new_mem_buf(PHAR_G(openssl_privatekey), PHAR_G(openssl_privatekey_len));
++			in = PHAR_G(openssl_privatekey) ? BIO_new_mem_buf(ZSTR_VAL(PHAR_G(openssl_privatekey)), (int) ZSTR_LEN(PHAR_G(openssl_privatekey))) : NULL;
+ 
+ 			if (in == NULL) {
+ 				if (error) {
+@@ -1894,7 +1894,8 @@ int phar_create_signature(phar_archive_data *phar, php_stream *fp, char **signat
+ 			siglen = 0;
+ 			php_stream_seek(fp, 0, SEEK_END);
+ 
+-			if (FAILURE == phar_call_openssl_signverify(1, fp, php_stream_tell(fp), PHAR_G(openssl_privatekey), PHAR_G(openssl_privatekey_len), (char **)&sigbuf, &siglen)) {
++			zend_string *privatekey = PHAR_G(openssl_privatekey);
++			if (FAILURE == phar_call_openssl_signverify(1, fp, php_stream_tell(fp), privatekey ? ZSTR_VAL(privatekey) : NULL, privatekey ? ZSTR_LEN(privatekey) : 0, (char **)&sigbuf, &siglen)) {
+ 				if (error) {
+ 					spprintf(error, 0, "unable to write phar \"%s\" with requested openssl signature", phar->fname);
+ 				}
