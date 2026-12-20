@@ -1,0 +1,18 @@
+ext/iconv: clamp a negative line-length in iconv_mime_encode() to 0
+
+Upstream: https://github.com/php/php-src/commit/f603ffb0fc02
+Adaptation: direct port; identical anchor in 7.3.33/7.4.33.
+diff --git a/ext/iconv/iconv.c b/ext/iconv/iconv.c
+index 02580ff..4a42dde 100644
+--- a/ext/iconv/iconv.c
++++ b/ext/iconv/iconv.c
+@@ -2306,6 +2306,9 @@ PHP_FUNCTION(iconv_mime_encode)
+ 
+ 		if ((pzval = zend_hash_str_find(Z_ARRVAL_P(pref), "line-length", sizeof("line-length") - 1)) != NULL) {
+ 			line_len = zval_get_long(pzval);
++			if (line_len < 0) {
++				line_len = 0;
++			}
+ 		}
+ 
+ 		if ((pzval = zend_hash_str_find(Z_ARRVAL_P(pref), "line-break-chars", sizeof("line-break-chars") - 1)) != NULL) {
