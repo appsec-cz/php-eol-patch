@@ -1,0 +1,17 @@
+FastCGI: hash 3-character parameter names without reading past the name
+
+Upstream: https://github.com/php/php-src/commit/541a8b2e5d21
+Adaptation: Direct port; FCGI_HASH_FUNC() is identical in 7.3.33 and 7.4.33. FPM test uses positional Tester::request() arguments (named arguments do not exist in 7.x).
+diff --git a/main/fastcgi.h b/main/fastcgi.h
+index 95aae11..c14e874 100644
+--- a/main/fastcgi.h
++++ b/main/fastcgi.h
+@@ -29,7 +29,7 @@
+  */
+ 
+ #define FCGI_HASH_FUNC(var, var_len) \
+-	(UNEXPECTED(var_len < 3) ? (unsigned int)var_len : \
++	(UNEXPECTED(var_len < 4) ? (unsigned int)var_len : \
+ 		(((unsigned int)var[3]) << 2) + \
+ 		(((unsigned int)var[var_len-2]) << 4) + \
+ 		(((unsigned int)var[var_len-1]) << 2) + \
