@@ -1,0 +1,18 @@
+session: validate the session ID before building a files handler path (GHSA-8mvj-9vcm-2r68)
+
+From: Alexandre Daubois
+Upstream: https://github.com/php/php-src/commit/93347aef06e659ae536d420d25be611b83ae32aa
+Adaptation: 7.x mod_files.c uses a plain char * key (strlen-based), so php_session_valid_key(key) is called directly instead of on ZSTR_VAL(key).
+diff --git a/ext/session/mod_files.c b/ext/session/mod_files.c
+index cec67df..191a412 100644
+--- a/ext/session/mod_files.c
++++ b/ext/session/mod_files.c
+@@ -114,7 +114,7 @@ static char *ps_files_path_create(char *buf, size_t buflen, ps_files *data, cons
+ 	size_t n;
+ 
+ 	key_len = strlen(key);
+-	if (!data || key_len <= data->dirdepth ||
++	if (!data || key_len <= data->dirdepth || php_session_valid_key(key) == FAILURE ||
+ 		buflen < (strlen(data->basedir) + 2 * data->dirdepth + key_len + 5 + sizeof(FILE_PREFIX))) {
+ 		return NULL;
+ 	}
