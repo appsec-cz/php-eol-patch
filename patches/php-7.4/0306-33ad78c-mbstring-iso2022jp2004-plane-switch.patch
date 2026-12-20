@@ -1,0 +1,24 @@
+mbstring: re-designate JIS X 0213 plane on switch in ISO-2022-JP-2004
+
+Upstream: https://github.com/php/php-src/commit/33ad78c
+Adaptation: 8.x keeps this filter in libmbfl/filters/mbfilter_cjk.c; 7.x still has it in mbfilter_sjis_2004.c. Only the ESC $ ( P (plane 2) branch changes 0x200 to 0x300; the ESC $ ( Q (plane 1) branches keep 0x200.
+diff --git a/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c b/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c
+index ac476b3..c0a183c 100644
+--- a/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c
++++ b/ext/mbstring/libmbfl/filters/mbfilter_sjis_2004.c
+@@ -654,13 +654,13 @@ retry:
+ 					s1 |= 0x80;
+ 					CK((*filter->output_function)(0x8f, filter->data));
+ 				} else {
+-					if ((filter->status & 0xff00) != 0x200) {
++					if ((filter->status & 0xff00) != 0x300) {
+ 						CK((*filter->output_function)(0x1b, filter->data));		/* ESC */
+ 						CK((*filter->output_function)(0x24, filter->data));		/* '$' */
+ 						CK((*filter->output_function)(0x28, filter->data));		/* '(' */
+ 						CK((*filter->output_function)(0x50, filter->data));		/* 'P' */
+ 					}
+-					filter->status = 0x200;
++					filter->status = 0x300;
+ 				}
+ 			}
+ 
