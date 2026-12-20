@@ -8,7 +8,7 @@ helpers, so php_password_bcrypt_parse() gates php_password_determine_algo()
 (the single identification point for get_info/needs_rehash/verify).
 --- a/ext/standard/password.c
 +++ b/ext/standard/password.c
-@@ -74,11 +74,43 @@
+@@ -74,11 +74,45 @@
  	}
  }
  
@@ -48,8 +48,8 @@ helpers, so php_password_bcrypt_parse() gates php_password_determine_algo()
 +
  static php_password_algo php_password_determine_algo(const zend_string *hash)
  {
--	const char *h = ZSTR_VAL(hash);
--	const size_t len = ZSTR_LEN(hash);
+ 	const char *h = ZSTR_VAL(hash);
+ 	const size_t len = ZSTR_LEN(hash);
 -	if (len == 60 && h[0] == '$' && h[1] == '2' && h[2] == 'y') {
 +	if (php_password_bcrypt_parse(hash, NULL)) {
  		return PHP_PASSWORD_BCRYPT;
