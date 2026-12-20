@@ -1,0 +1,37 @@
+ext/simplexml: resolve constants of user classes before instantiation\n\nFrom: Ilia Alshanetsky\nUpstream: https://github.com/php/php-src/commit/4fd9867c60499ca3eab0394fb6d095f620be6109\nAdaptation: Direct port. In 7.x ce is NULL after parsing when no class_name is given (it is initialised to sxe_class_entry but overwritten by the C! parse), so the upstream if (ce && ...) guard applies unchanged; RETURN_FALSE replaces RETURN_THROWS(). PHP 7.x has no typed properties, so the upstream TypedElement case is dropped from the test.\ndiff --git a/ext/simplexml/simplexml.c b/ext/simplexml/simplexml.c
+index ab394b5..6b65287 100644
+--- a/ext/simplexml/simplexml.c
++++ b/ext/simplexml/simplexml.c
+@@ -2175,6 +2175,10 @@ PHP_FUNCTION(simplexml_load_file)
+ 		RETURN_FALSE;
+ 	}
+ 
++	if (ce && UNEXPECTED(zend_update_class_constants(ce) != SUCCESS)) {
++		RETURN_FALSE;
++	}
++
+ 	docp = xmlReadFile(filename, NULL, (int)options);
+ 
+ 	if (!docp) {
+@@ -2229,6 +2233,10 @@ PHP_FUNCTION(simplexml_load_string)
+ 		RETURN_FALSE;
+ 	}
+ 
++	if (ce && UNEXPECTED(zend_update_class_constants(ce) != SUCCESS)) {
++		RETURN_FALSE;
++	}
++
+ 	docp = xmlReadMemory(data, (int)data_len, NULL, NULL, (int)options);
+ 
+ 	if (!docp) {
+@@ -2518,6 +2526,10 @@ PHP_FUNCTION(simplexml_import_dom)
+ 		return;
+ 	}
+ 
++	if (ce && UNEXPECTED(zend_update_class_constants(ce) != SUCCESS)) {
++		RETURN_FALSE;
++	}
++
+ 	object = Z_LIBXML_NODE_P(node);
+ 
+ 	nodep = php_libxml_import_node(node);
