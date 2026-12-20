@@ -14,8 +14,8 @@ for included advisories, upstream references, and open gaps.
 
 | Official source release | Patch series | PHPT tests and fixtures |
 | --- | --- | --- |
-| PHP 7.3.33 | [60 patches](patches/php-7.3/) | [PHP 7.3 tests](tests/php-7.3/) |
-| PHP 7.4.33 | [57 patches](patches/php-7.4/) | [PHP 7.4 tests](tests/php-7.4/) |
+| PHP 7.3.33 | [122 patches](patches/php-7.3/) | [PHP 7.3 tests](tests/php-7.3/) |
+| PHP 7.4.33 | [121 patches](patches/php-7.4/) | [PHP 7.4 tests](tests/php-7.4/) |
 
 Each directory contains the full series for its source release. Apply every
 patch in ascending filename order. Numbering gaps reflect version differences,
@@ -161,8 +161,17 @@ both branches; the third (`0241`–`0247`, 2026-12-14) backported seven more:
 libxml and DOM entity-reference/`replaceChild()` use-after-free fixes, a
 `Phar::webPhar()` hang, a pdo_odbc out-of-bounds read, a false-OOM fix in the
 Zend allocator, an `IntlDateFormatter::formatObject()` crash, and an INI value
-length overflow. The series now contain 60 patches for PHP 7.3.33 and 57 for
-PHP 7.4.33. The complete series was reapplied to clean official sources with
+length overflow. The series now contain 122 patches for PHP 7.3.33 and 121 for
+PHP 7.4.33. The fourth wave (`0306`-`0315`, 17 Dec 2026) completed the
+backport of that release window: mbstring ISO-2022-JP-2004 fixes, a
+string-offset use-after-free guard, unresolvable search-path rejection,
+OpenSSL SNI cert sharing on session-seeded streams, DOM
+`setAttributeNode()`/`lookupPrefix()` fixes, `declare(encoding)`
+warning suppression, stricter bcrypt hash validation, and the
+`zend_string_safe_alloc()` alignment fix. Each was tested in Docker on
+both branches; the three remaining candidates were confirmed N/A in 7.x
+and two large items (Apache ErrorDocument GHSA, DOM XPath UAF) are
+deferred with rationale in `docs/BACKLOG.md`. The complete series was reapplied to clean official sources with
 zero fuzz/rejects. Both branches built with CLI, libxml/XML, sqlite3, zlib, and
 ICU 79 enabled (see `docs/BACKLOG.md` for the environment-only macOS build
 adaptations). Targeted PHPTs pass where each extension is built; the 7.3 intl

@@ -651,3 +651,52 @@ Left for a later wave (inspected, port needs adaptation, not verified):
 `78e6e5c743f3` (bcrypt strictness follow-up to `0203`),
 `92ec0c94c1e6` (`zend_mm_check_limit` retry — 7.x allocator differs),
 `23970fab063e` (`zend_string_safe_alloc` alignment).
+
+
+### Tier 4 (0306-0315) - 17 Dec 2026 releases, completed 2026-12-20
+
+All patches in this wave were tested individually in Docker
+(`docker/build-and-test.sh`, NTS, Ubuntu 20.04) on both PHP 7.3.33 and
+7.4.33 before being committed and pushed separately to `main`.
+
+| # | Upstream | Area | Fix |
+|---|----------|------|-----|
+| 0306 | `33ad78c` | ext/mbstring | ISO-2022-JP-2004 plane switch: `ESC $ ( P` now re-designates plane 2 (0x300), not plane 1. |
+| 0307 | `08acd92` | ext/mbstring | Flush cached char at end of ISO-2022-JP-2004 input when plane 1 is active (trailing combining char kept). |
+| 0308 | `febae1c` | Zend | String-offset read warning: refcount guard before warning in `get_string_offset` when the error handler may free the string. |
+| 0309 | `9d13bee` | sapi/cli | `php_fopen_and_set_opened_path()` rejects unresolvable search paths (absolute path exceeding `MAXPATHLEN`). |
+| 0310 | `604eaea` | ext/openssl | Server SNI certs are shared with streams seeded from a session stream. Test forced to TLS 1.2: TLS 1.3 + `SSL_copy_session_id` fails on pristine 7.4/OpenSSL 1.1.1 (pre-existing). 7.3 test ships an adapted `CertificateGenerator.inc` pinning `digest_alg=sha256` in `openssl_csr_sign()` (7.3 defaults to SHA1, rejected at SECLEVEL=2). |
+| 0311 | `349c2b0` | ext/dom | `setAttributeNode()` legacy replacement by qualified name also drops the duplicate in the new attribute's namespace; `setAttributeNS()` with empty namespace only touches the no-namespace attribute. |
+| 0312 | `f60216c` | ext/dom | `lookupPrefix()` guards `xmlSearchNsByHref()` to element nodes only (text node inside a DTD entity declaration). |
+| 0313 | `59d8ae88c8a1` | Zend | `declare(encoding=...)` with `zend.multibyte=0` no longer warns for UTF-8/UTF8/ASCII/US-ASCII (case-insensitive). |
+| 0314 | `78e6e5c743f3` | ext/standard | Stricter bcrypt hash identification: cost range, alphabet and padding-bit validation. 7.4 wires it into `php_password_bcrypt_*()`; 7.3 gates `php_password_determine_algo()`. |
+| 0315 | `23970fab063e` | Zend | `zend_string_safe_alloc()`/`zend_string_safe_realloc()` offset now sizes the whole string (`zend_string_safe_offset()`), fixing undersized buffers when `n*m+l` crosses an alignment boundary. ASan/overflow and mbfl hunks are 8.x-only and were not ported. |
+
+Resolved from the "left for a later wave" list above:
+
+- `59d8ae88c8a1`, `78e6e5c743f3`, `23970fab063e`: ported as 0313, 0314, 0315.
+- `4021e1d4c4e8` (PDO::query argument numbers): N/A. 7.x has no
+  `zend_argument_value_error()`/ValueError; the no-constructor case is
+  reported through `pdo_raise_impl_error()` (SQLSTATE HY000) with a fixed
+  message that contains no argument numbers to correct.
+- `9e0ed60b493b` (DateTime float timestamps): N/A. `DateTime::createFromTimestamp()`
+  does not exist in 7.x (added in PHP 8.0); there is no float-timestamp
+  path to fix.
+- `92ec0c94c1e6` (`zend_mm_check_limit` retry): N/A. 7.x `zend_alloc.c`
+  has no `zend_mm_check_limit()`/`did_gc` machinery; the regression is in
+  the 8.x allocator refactor.
+
+Deferred, with rationale (inspected, not ported):
+
+- `4d95c49ba648` (GHSA-6mvj-rw88-vq2q, Apache ErrorDocument reentry):
+  SAPI-specific; several hunks fail against 7.4 `sapi/apache2handler` and
+  the upstream tests need a live Apache httpd build, which the Docker
+  harness (CLI only) cannot provide. Porting blind would ship an untested
+  change to a request-lifecycle SAPI.
+- `8f4ae6d` (DOM XPath `php:function()` use-after-free): the upstream fix
+  adds a read-only-depth tracking system (`php_libxml_node_ptr` /
+  `php_libxml_ref_obj`) plus guards in every DOM mutating method across
+  28 files, including modern-DOM-only files absent in 7.x. A faithful
+  7.x adaptation would touch all DOM mutation paths with high regression
+  risk and needs the full DOM/XPath test suite to validate; deferred
+  pending a dedicated wave.
