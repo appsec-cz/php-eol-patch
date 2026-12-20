@@ -605,3 +605,49 @@ Deferred:
   reports only `def_stmt_ctor_args`; porting would require adding a whole
   GC/scanner plumbing layer, and its tests need a live PostgreSQL server.
   Not backported.
+
+### Tier 3 (0294–0305)
+
+All tested in Docker on both branches (7.4 wave 1/2, 7.3 full run);
+`0302` skips in the Docker image because the `tr_TR` locale is not
+generated there (upstream SKIPIF), everything else passes.
+
+| Patch | Upstream | Issue | Notes |
+| --- | --- | --- | --- |
+| 0294 | `4ae7f913df31` | Zend | `__debugInfo()` returning a non-array throws `TypeError` instead of a fatal error, and a pre-existing exception returns an empty array. 7.x has no `zend_type_error()`; uses `zend_throw_exception_ex()` with short type names. |
+| 0295 | `36d8455b0acd` | Zend | Unpacking a generator into a by-ref parameter stops when the error handler throws (`EG(exception)` break in `ZEND_SEND_UNPACK`). 7.4 only: 7.3 has no Traversable unpacking. |
+| 0296 | `0d99245798d7` | ext/standard | `quoted_printable_encode()` no longer splits UTF-8 sequences at line breaks. |
+| 0297 | `cfe29b5e13f9` | ext/standard | Stream context `options` held by reference (`zend_hash_str_find_deref`). Test drops the invalid-options case: 7.x only warns there. |
+| 0298 | `cd4025196199` | ext/zlib | `compress.zlib://` no longer leaks the duplicated fd when `gzdopen()` rejects the mode. |
+| 0299 | `55c1cde6838d` | ext/standard | `getimagesize()` rejects JPEG 2000 headers with missing component descriptors. |
+| 0300 | `1afc67897de6` | ext/sqlite3 | `SQLite3::backup()` reports failures from the destination connection. 7.4 only: no `backup()` in 7.3. Warning includes the error code in 7.4. |
+| 0301 | `9cbbcce51e4f` | ext/standard | `exec()`/`system()` no longer truncate a final line without a newline after a long line. Test uses `TEST_PHP_EXECUTABLE` (7.x run-tests has no `TEST_PHP_EXECUTABLE_ESCAPED`). |
+| 0302 | `c8b369a5db34` | ext/standard | `soundex()` uses ASCII-only upper-casing instead of libc `toupper()` (`zend_toupper_ascii()` does not exist in 7.x). |
+| 0303 | `1cdfa4dacd6c` | ext/filter | `filter_var_array()` dereferences filter definitions held by reference. Patch context adjusted for the `EG(exception)` guard added by `0260`. |
+| 0304 | `541a8b2e5d21` | sapi/fpm | `FCGI_HASH_FUNC()` treats 3-byte names with the length-only hash, so `getenv()` finds 3-character FastCGI params. |
+| 0305 | `bf1f0dd270f4` | ext/tokenizer | `T_INLINE_HTML` after `__halt_compiler()?>` + newline reports the right line. Requires `--enable-tokenizer` in the Docker test build. |
+
+Examined in the same window and not backported (N/A in 7.x):
+
+- `192115f55f4b` (ext/date transitions GHSA-2cjx-4p9f-p5vq): the vulnerable
+  POSIX year-loop only exists in 8.x; 7.x `timezone_transitions_get()` has
+  no such loop.
+- `ad5bca36e544` (optimizer `$i++ < $n` rewrite): the DFA rewrite does not
+  exist in 7.x.
+- `55570095d38e` (`array_map` foreach optimization): `zend_compile_func_array_map()`
+  is 8.1+.
+- `8bc8c3f94cf3` (`mb_send_mail` `$additional_params`): 7.x reads
+  `mail.force_extra_parameters` with `INI_STR`, so an unset value leaves
+  `$additional_params` in effect; the regression does not exist.
+- `f778db972cce` (`request_parse_body()` recursion guard): the function is
+  8.0+.
+- `42f293689db8` (stale `opline` after OOM): targets PHP 8 delayed-OOM
+  machinery absent in 7.x.
+
+Left for a later wave (inspected, port needs adaptation, not verified):
+`4021e1d4c4e8` (PDO::query arg numbers — 8.x `zend_argument_value_error`),
+`9e0ed60b493b` (DateTime float timestamps — 7.x is `zend_long` based),
+`59d8ae88c8a1` (`declare(encoding)` warning suppression),
+`78e6e5c743f3` (bcrypt strictness follow-up to `0203`),
+`92ec0c94c1e6` (`zend_mm_check_limit` retry — 7.x allocator differs),
+`23970fab063e` (`zend_string_safe_alloc` alignment).
