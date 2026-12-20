@@ -1,0 +1,28 @@
+ext/pdo_dblib: release persistent handle error strings at request end\n\nFrom: Ilia Alshanetsky\nUpstream: https://github.com/php/php-src/commit/3dce06fed4364e0f1f6a38bdb73288d571b637bc\nAdaptation: Direct port. The persistent_shutdown slot of pdo_dbh_methods exists in 7.3/7.4 (named persistent_shutdown) and dbh->refcount exists; only the dblib_handle_preparer anchor signature differs (const char *sql, size_t sql_len in 7.x). The upstream test needs a live Sybase/FreeTDS server, so it is not ported; verified by compilation only.\ndiff --git a/ext/pdo_dblib/dblib_driver.c b/ext/pdo_dblib/dblib_driver.c
+index f36451a..a2deb09 100644
+--- a/ext/pdo_dblib/dblib_driver.c
++++ b/ext/pdo_dblib/dblib_driver.c
+@@ -95,6 +95,14 @@ static int dblib_handle_closer(pdo_dbh_t *dbh)
+ 	}
+ 	return 0;
+ }
++static void dblib_handle_request_shutdown(pdo_dbh_t *dbh)
++{
++	pdo_dblib_db_handle *H = (pdo_dblib_db_handle *)dbh->driver_data;
++
++	if (H && dbh->refcount <= 2) {
++		pdo_dblib_err_dtor(&H->err);
++	}
++}
+ 
+ static int dblib_handle_preparer(pdo_dbh_t *dbh, const char *sql, size_t sql_len, pdo_stmt_t *stmt, zval *driver_options)
+ {
+@@ -418,7 +426,7 @@ static const struct pdo_dbh_methods dblib_methods = {
+ 	dblib_get_attribute, /* get attr */
+ 	NULL, /* check liveness */
+ 	NULL, /* get driver methods */
+-	NULL, /* request shutdown */
++	dblib_handle_request_shutdown,
+ 	NULL  /* in transaction */
+ };
+ 
