@@ -25,6 +25,11 @@ mkdir -p /build
 tar -xzf "$archive" -C /build
 
 cd "$src"
+if [ "$series" = "7.3" ]; then
+    libxml_flag="--enable-libxml"
+else
+    libxml_flag="--with-libxml"
+fi
 for patch_file in /repo/patches/php-"$series"/*.patch; do
     printf 'Applying %s\n' "${patch_file##*/}"
     patch -f -F 0 -p1 < "$patch_file"
@@ -43,7 +48,7 @@ done
     --with-pdo-mysql \
     --with-mysqli \
     --enable-mbstring \
-    --with-libxml \
+    "$libxml_flag" \
     --enable-dom \
     --enable-simplexml \
     --enable-xml \
