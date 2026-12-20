@@ -1,0 +1,59 @@
+ext/zip: do not double-close a zip archive when the error handler throws at shutdown (GH-25360)
+
+From: Yuancheng Jiang
+Upstream: https://github.com/php/php-src/commit/3a82d70397bb
+Adaptation: 7.3.33/7.4.33 has no php_zip_archive_release()/php_zipobj_close() or bailout_callback infrastructure; the two zip_close() failure sites are php_zip_object_free_storage() and ZIPARCHIVE_METHOD(close). Each warning is wrapped in zend_try/zend_catch: on a throwing error handler the cleanup (zip_discard, za/filename reset) still runs, and the pending exception is re-raised with zend_bailout() afterwards, so the archive is never closed twice.
+diff --git a/ext/zip/php_zip.c b/ext/zip/php_zip.c
+index 6ed21a1..5325e4b 100644
+--- a/ext/zip/php_zip.c
++++ b/ext/zip/php_zip.c
+@@ -1030,12 +1030,22 @@ static void php_zip_object_free_storage(zend_object *object) /* {{{ */
+ 	}
+ 	if (intern->za) {
+ 		if (zip_close(intern->za) != 0) {
++			int bailout = 0;
++			zend_try {
+ #if LIBZIP_VERSION_MAJOR == 1 && LIBZIP_VERSION_MINOR == 3 && LIBZIP_VERSION_MICRO == 1
+-			php_error_docref(NULL, E_WARNING, "Cannot destroy the zip context: %s", "zip_close have failed");
++				php_error_docref(NULL, E_WARNING, "Cannot destroy the zip context: zip_close have failed");
+ #else
+-			php_error_docref(NULL, E_WARNING, "Cannot destroy the zip context: %s", zip_strerror(intern->za));
++				php_error_docref(NULL, E_WARNING, "Cannot destroy the zip context: %s", zip_strerror(intern->za));
++#endif
++			} zend_catch {
++				bailout = 1;
++			} zend_end_try();
++#if LIBZIP_VERSION_MAJOR != 1 || LIBZIP_VERSION_MINOR != 3 || LIBZIP_VERSION_MICRO != 1
+ 			zip_discard(intern->za);
+ #endif
++			if (bailout) {
++				zend_bailout();
++			}
+ 		}
+ 	}
+ 
+@@ -1558,12 +1568,22 @@ static ZIPARCHIVE_METHOD(close)
+ 	ze_obj = Z_ZIP_P(self);
+ 
+ 	if ((err = zip_close(intern))) {
++		int bailout = 0;
++		zend_try {
+ #if LIBZIP_VERSION_MAJOR == 1 && LIBZIP_VERSION_MINOR == 3 && LIBZIP_VERSION_MICRO == 1
+-		php_error_docref(NULL, E_WARNING, "%s", "zip_close have failed");
++			php_error_docref(NULL, E_WARNING, "zip_close have failed");
+ #else
+-		php_error_docref(NULL, E_WARNING, "%s", zip_strerror(intern));
++			php_error_docref(NULL, E_WARNING, "%s", zip_strerror(intern));
++#endif
++		} zend_catch {
++			bailout = 1;
++		} zend_end_try();
++#if LIBZIP_VERSION_MAJOR != 1 || LIBZIP_VERSION_MINOR != 3 || LIBZIP_VERSION_MICRO != 1
+ 		zip_discard(intern);
+ #endif
++		if (bailout) {
++			zend_bailout();
++		}
+ 	}
+ 
+ 	efree(ze_obj->filename);
