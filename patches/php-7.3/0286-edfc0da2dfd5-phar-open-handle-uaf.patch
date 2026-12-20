@@ -1,0 +1,350 @@
+ext/phar: unset() of an entry with an open handle use-after-free (GH-25649)
+
+From: David Carlier
+Upstream: https://github.com/php/php-src/commit/edfc0da2dfd52b16137d128229c030a4418f14da
+Adaptation: Port of the fp_refs stream-refcount tracking to 7.3.33/7.4.33. phar_flush_ex() is phar_flush() in 7.x, phar_entry_delref() returns int, and the tar/zip pass structs use int free_fp/free_ufp; all flush writers now close phar->fp/ufp only when phar_fp_in_use() reports no open entry handle. The zip EOCD entry count is taken from pass.count (entries actually written) instead of the manifest size. phar_fp_in_use() uses zend_bool, available in 7.x.
+diff --git a/ext/phar/phar.c b/ext/phar/phar.c
+index 44e40d9..c5bcde8 100644
+--- a/ext/phar/phar.c
++++ b/ext/phar/phar.c
+@@ -248,6 +248,21 @@ void phar_destroy_phar_data(phar_archive_data *phar) /* {{{ */
+ 		ZVAL_UNDEF(&phar->metadata);
+ 	}
+ 
++	if (phar->fp_refs) {
++		zend_ulong key;
++
++		ZEND_HASH_FOREACH_NUM_KEY(phar->fp_refs, key) {
++			php_stream *stream = (php_stream *) (uintptr_t) key;
++
++			if (stream != phar->fp && stream != phar->ufp) {
++				php_stream_close(stream);
++			}
++		} ZEND_HASH_FOREACH_END();
++		zend_hash_destroy(phar->fp_refs);
++		FREE_HASHTABLE(phar->fp_refs);
++		phar->fp_refs = NULL;
++	}
++
+ 	if (phar->fp) {
+ 		php_stream_close(phar->fp);
+ 		phar->fp = 0;
+@@ -429,6 +444,59 @@ void destroy_phar_manifest_entry(zval *zv) /* {{{ */
+ }
+ /* }}} */
+ 
++void phar_fp_addref(phar_archive_data *phar, php_stream *fp) /* {{{ */
++{
++	zval *count, tmp;
++
++	if (!phar->fp_refs) {
++		ALLOC_HASHTABLE(phar->fp_refs);
++		zend_hash_init(phar->fp_refs, 2, NULL, NULL, 0);
++	}
++
++	count = zend_hash_index_find(phar->fp_refs, (zend_ulong) (uintptr_t) fp);
++	if (count) {
++		Z_LVAL_P(count)++;
++	} else {
++		ZVAL_LONG(&tmp, 1);
++		zend_hash_index_add_new(phar->fp_refs, (zend_ulong) (uintptr_t) fp, &tmp);
++	}
++}
++/* }}} */
++
++zend_bool phar_fp_in_use(const phar_archive_data *phar, const php_stream *fp) /* {{{ */
++{
++	return phar->fp_refs && zend_hash_index_exists(phar->fp_refs, (zend_ulong) (uintptr_t) fp);
++}
++/* }}} */
++
++static void phar_entry_data_release_fp(phar_entry_data *idata) /* {{{ */
++{
++	phar_archive_data *phar = idata->phar;
++	php_stream *fp = idata->fp;
++	zval *count;
++
++	if (!fp) {
++		return;
++	}
++
++	count = phar->fp_refs ? zend_hash_index_find(phar->fp_refs, (zend_ulong) (uintptr_t) fp) : NULL;
++	if (count) {
++		if (--Z_LVAL_P(count) > 0) {
++			return;
++		}
++		zend_hash_index_del(phar->fp_refs, (zend_ulong) (uintptr_t) fp);
++		if (fp != phar->fp && fp != phar->ufp) {
++			php_stream_close(fp);
++		}
++		return;
++	}
++
++	if (fp != phar->fp && fp != phar->ufp && fp != idata->internal_file->fp) {
++		php_stream_close(fp);
++	}
++}
++/* }}} */
++
+ int phar_entry_delref(phar_entry_data *idata) /* {{{ */
+ {
+ 	int ret = 0;
+@@ -438,9 +506,7 @@ int phar_entry_delref(phar_entry_data *idata) /* {{{ */
+ 			idata->internal_file->fp_refcount = 0;
+ 		}
+ 
+-		if (idata->fp && idata->fp != idata->phar->fp && idata->fp != idata->phar->ufp && idata->fp != idata->internal_file->fp) {
+-			php_stream_close(idata->fp);
+-		}
++		phar_entry_data_release_fp(idata);
+ 		/* if phar_get_or_create_entry_data returns a sub-directory, we have to free it */
+ 		if (idata->internal_file->is_temp_dir) {
+ 			destroy_phar_manifest_entry_int(idata->internal_file);
+@@ -464,9 +530,7 @@ void phar_entry_remove(phar_entry_data *idata, char **error) /* {{{ */
+ 	phar = idata->phar;
+ 
+ 	if (idata->internal_file->fp_refcount < 2) {
+-		if (idata->fp && idata->fp != idata->phar->fp && idata->fp != idata->phar->ufp && idata->fp != idata->internal_file->fp) {
+-			php_stream_close(idata->fp);
+-		}
++		phar_entry_data_release_fp(idata);
+ 		zend_hash_str_del(&idata->phar->manifest, idata->internal_file->filename, idata->internal_file->filename_len);
+ 		idata->phar->refcount--;
+ 		efree(idata);
+@@ -2522,7 +2586,7 @@ int phar_flush(phar_archive_data *phar, char *user_stub, zend_long len, int conv
+ 	php_stream_filter *filter;
+ 	php_serialize_data_t metadata_hash;
+ 	smart_str main_metadata_str = {0};
+-	int free_user_stub, free_fp = 1, free_ufp = 1;
++	int free_user_stub;
+ 	int manifest_hack = 0;
+ 
+ 	if (phar->is_persistent) {
+@@ -2711,18 +2775,6 @@ int phar_flush(phar_archive_data *phar, char *user_stub, zend_long len, int conv
+ 			/* remove this from the new phar */
+ 			continue;
+ 		}
+-		if (!entry->is_modified && entry->fp_refcount) {
+-			/* open file pointers refer to this fp, do not free the stream */
+-			switch (entry->fp_type) {
+-				case PHAR_FP:
+-					free_fp = 0;
+-					break;
+-				case PHAR_UFP:
+-					free_ufp = 0;
+-				default:
+-					break;
+-			}
+-		}
+ 		/* after excluding deleted files, calculate manifest size in bytes and number of entries */
+ 		++new_manifest_count;
+ 		phar_add_virtual_dirs(phar, entry->filename, entry->filename_len);
+@@ -3163,12 +3215,12 @@ int phar_flush(phar_archive_data *phar, char *user_stub, zend_long len, int conv
+ 	/* finally, close the temp file, rename the original phar,
+ 	   move the temp to the old phar, unlink the old phar, and reload it into memory
+ 	*/
+-	if (phar->fp && free_fp) {
++	if (phar->fp && !phar_fp_in_use(phar, phar->fp)) {
+ 		php_stream_close(phar->fp);
+ 	}
+ 
+ 	if (phar->ufp) {
+-		if (free_ufp) {
++		if (!phar_fp_in_use(phar, phar->ufp)) {
+ 			php_stream_close(phar->ufp);
+ 		}
+ 		phar->ufp = NULL;
+diff --git a/ext/phar/phar_internal.h b/ext/phar/phar_internal.h
+index f4dcaea..14ea470 100644
+--- a/ext/phar/phar_internal.h
++++ b/ext/phar/phar_internal.h
+@@ -292,6 +292,8 @@ struct _phar_archive_data {
+ 	php_stream               *fp;
+ 	/* decompressed file contents are stored here */
+ 	php_stream               *ufp;
++	/* number of open entry handles per fp/ufp stream, current or replaced by a flush */
++	HashTable                *fp_refs;
+ 	int                      refcount;
+ 	uint32_t                 sig_flags;
+ 	uint32_t                 sig_len;
+@@ -582,6 +584,8 @@ extern HashTable cached_alias;
+ 
+ int phar_archive_delref(phar_archive_data *phar);
+ int phar_entry_delref(phar_entry_data *idata);
++void phar_fp_addref(phar_archive_data *phar, php_stream *fp);
++zend_bool phar_fp_in_use(const phar_archive_data *phar, const php_stream *fp);
+ 
+ phar_entry_info *phar_get_entry_info(phar_archive_data *phar, char *path, size_t path_len, char **error, int security);
+ phar_entry_info *phar_get_entry_info_dir(phar_archive_data *phar, char *path, size_t path_len, char dir, char **error, int security);
+diff --git a/ext/phar/stream.c b/ext/phar/stream.c
+index ac44dd0..6a9de98 100644
+--- a/ext/phar/stream.c
++++ b/ext/phar/stream.c
+@@ -274,6 +274,7 @@ static php_stream * phar_wrapper_open_url(php_stream_wrapper *wrapper, const cha
+ 				idata->internal_file = entry;
+ 				if (!phar->is_persistent) {
+ 					++(entry->phar->refcount);
++					phar_fp_addref(phar, idata->fp);
+ 				}
+ 				++(entry->fp_refcount);
+ 				php_url_free(resource);
+diff --git a/ext/phar/tar.c b/ext/phar/tar.c
+index 5df5bfe..a84b2b3 100644
+--- a/ext/phar/tar.c
++++ b/ext/phar/tar.c
+@@ -700,8 +700,6 @@ next:
+ struct _phar_pass_tar_info {
+ 	php_stream *old;
+ 	php_stream *new;
+-	int free_fp;
+-	int free_ufp;
+ 	char **error;
+ };
+ 
+@@ -828,19 +826,6 @@ static int phar_tar_writeheaders_int(phar_entry_info *entry, void *argument) /*
+ 		php_stream_write(fp->new, padding, ((entry->uncompressed_filesize +511)&~511) - entry->uncompressed_filesize);
+ 	}
+ 
+-	if (!entry->is_modified && entry->fp_refcount) {
+-		/* open file pointers refer to this fp, do not free the stream */
+-		switch (entry->fp_type) {
+-			case PHAR_FP:
+-				fp->free_fp = 0;
+-				break;
+-			case PHAR_UFP:
+-				fp->free_ufp = 0;
+-			default:
+-				break;
+-		}
+-	}
+-
+ 	entry->is_modified = 0;
+ 
+ 	if (entry->fp_type == PHAR_MOD && entry->fp != entry->phar->fp && entry->fp != entry->phar->ufp) {
+@@ -1162,8 +1147,6 @@ nostub:
+ 	pass.old = oldfile;
+ 	pass.new = newfile;
+ 	pass.error = error;
+-	pass.free_fp = 1;
+-	pass.free_ufp = 1;
+ 
+ 	if (Z_TYPE(phar->metadata) != IS_UNDEF) {
+ 		phar_entry_info *mentry;
+@@ -1294,12 +1277,12 @@ nostub:
+ 		return EOF;
+ 	}
+ 
+-	if (phar->fp && pass.free_fp) {
++	if (phar->fp && !phar_fp_in_use(phar, phar->fp)) {
+ 		php_stream_close(phar->fp);
+ 	}
+ 
+ 	if (phar->ufp) {
+-		if (pass.free_ufp) {
++		if (!phar_fp_in_use(phar, phar->ufp)) {
+ 			php_stream_close(phar->ufp);
+ 		}
+ 		phar->ufp = NULL;
+diff --git a/ext/phar/util.c b/ext/phar/util.c
+index d05f8ca..c65875b 100644
+--- a/ext/phar/util.c
++++ b/ext/phar/util.c
+@@ -497,6 +497,9 @@ really_get_entry:
+ 	if (!phar->is_persistent) {
+ 		++(entry->fp_refcount);
+ 		++(entry->phar->refcount);
++		if ((*ret)->fp && ((*ret)->fp == phar->fp || (*ret)->fp == phar->ufp)) {
++			phar_fp_addref(phar, (*ret)->fp);
++		}
+ 	}
+ 
+ 	return SUCCESS;
+diff --git a/ext/phar/zip.c b/ext/phar/zip.c
+index 4bed35f..17966f4 100644
+--- a/ext/phar/zip.c
++++ b/ext/phar/zip.c
+@@ -781,8 +781,7 @@ struct _phar_zip_pass {
+ 	php_stream *filefp;
+ 	php_stream *centralfp;
+ 	php_stream *old;
+-	int free_fp;
+-	int free_ufp;
++	uint32_t count;
+ 	char **error;
+ };
+ /* perform final modification of zip contents for each file in the manifest before saving */
+@@ -1059,18 +1058,6 @@ continue_dir:
+ 		entry->is_modified = 0;
+ 	} else {
+ 		entry->is_modified = 0;
+-		if (entry->fp_refcount) {
+-			/* open file pointers refer to this fp, do not free the stream */
+-			switch (entry->fp_type) {
+-				case PHAR_FP:
+-					p->free_fp = 0;
+-					break;
+-				case PHAR_UFP:
+-					p->free_ufp = 0;
+-				default:
+-					break;
+-			}
+-		}
+ 
+ 		if (!entry->is_dir && entry->compressed_filesize && SUCCESS != php_stream_copy_to_stream_ex(p->old, p->filefp, entry->compressed_filesize, NULL)) {
+ 			spprintf(p->error, 0, "unable to copy contents of file \"%s\" while creating zip-based phar \"%s\"", entry->filename, entry->phar->fname);
+@@ -1092,6 +1079,8 @@ continue_dir:
+ 		smart_str_free(&entry->metadata_str);
+ 	}
+ 
++	p->count++;
++
+ 	return ZEND_HASH_APPLY_KEEP;
+ }
+ /* }}} */
+@@ -1399,20 +1388,13 @@ fperror:
+ 		goto fperror;
+ 	}
+ 
+-	pass.free_fp = pass.free_ufp = 1;
++	pass.count = 0;
+ 	memset(&eocd, 0, sizeof(eocd));
+ 
+ 	strncpy(eocd.signature, "PK\5\6", 4);
+ 	if (!phar->is_data && !phar->sig_flags) {
+ 		phar->sig_flags = PHAR_SIG_SHA1;
+ 	}
+-	if (phar->sig_flags) {
+-		PHAR_SET_16(eocd.counthere, zend_hash_num_elements(&phar->manifest) + 1);
+-		PHAR_SET_16(eocd.count, zend_hash_num_elements(&phar->manifest) + 1);
+-	} else {
+-		PHAR_SET_16(eocd.counthere, zend_hash_num_elements(&phar->manifest));
+-		PHAR_SET_16(eocd.count, zend_hash_num_elements(&phar->manifest));
+-	}
+ 	zend_hash_apply_with_argument(&phar->manifest, phar_zip_changed_apply, (void *) &pass);
+ 
+ 	if (Z_TYPE(phar->metadata) != IS_UNDEF) {
+@@ -1443,6 +1425,9 @@ nocentralerror:
+ 		goto temperror;
+ 	}
+ 
++	PHAR_SET_16(eocd.counthere, pass.count);
++	PHAR_SET_16(eocd.count, pass.count);
++
+ 	/* save zip */
+ 	cdir_size = php_stream_tell(pass.centralfp);
+ 	cdir_offset = php_stream_tell(pass.filefp);
+@@ -1492,12 +1477,12 @@ nocentralerror:
+ 		}
+ 	}
+ 
+-	if (phar->fp && pass.free_fp) {
++	if (phar->fp && !phar_fp_in_use(phar, phar->fp)) {
+ 		php_stream_close(phar->fp);
+ 	}
+ 
+ 	if (phar->ufp) {
+-		if (pass.free_ufp) {
++		if (!phar_fp_in_use(phar, phar->ufp)) {
+ 			php_stream_close(phar->ufp);
+ 		}
+ 		phar->ufp = NULL;
