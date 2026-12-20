@@ -1,0 +1,57 @@
+GH-24203 follow-up: Stricter bcrypt hash format validation
+
+Upstream: https://github.com/php/php-src/commit/78e6e5c743f3
+Adaptation: 7.x uses zend_bool and has no ZEND_IS_DIGIT macro, so the
+parse helper uses explicit digit ranges. 7.4 wires it into
+php_password_bcrypt_valid()/get_info()/needs_rehash(); 7.3 has no such
+helpers, so php_password_bcrypt_parse() gates php_password_determine_algo()
+(the single identification point for get_info/needs_rehash/verify).
+--- a/ext/standard/password.c
++++ b/ext/standard/password.c
+@@ -74,11 +74,43 @@
+ 	}
+ }
+ 
++static zend_bool php_password_bcrypt_parse(const zend_string *hash, zend_long *cost) {
++	const char *h = ZSTR_VAL(hash);
++
++	if (ZSTR_LEN(hash) != 60 || h[0] != '$' || h[1] != '2' || h[2] != 'y' || h[3] != '$' ||
++		h[4] < '0' || h[4] > '3' || h[5] < '0' || h[5] > '9' || h[6] != '$') {
++		return 0;
++	}
++
++	zend_long c = (h[4] - '0') * 10 + (h[5] - '0');
++	if (c < 4 || c > 31) {
++		return 0;
++	}
++
++	for (size_t i = 7; i < 60; i++) {
++		if (h[i] < '.' || h[i] > 'z' || (h[i] > '9' && h[i] < 'A') || (h[i] > 'Z' && h[i] < 'a')) {
++			return 0;
++		} else if (i == 28 && h[i] != '.' && h[i] != 'O' && h[i] != 'e' && h[i] != 'u') {
++			return 0;
++		} else if (i == 59 &&
++			h[i] != '.' && h[i] != 'C' && h[i] != 'G' && h[i] != 'K' &&
++			h[i] != 'O' && h[i] != 'S' && h[i] != 'W' && h[i] != 'a' &&
++			h[i] != 'e' && h[i] != 'i' && h[i] != 'm' && h[i] != 'q' &&
++			h[i] != 'u' && h[i] != 'y' && h[i] != '2' && h[i] != '6') {
++			return 0;
++		}
++	}
++
++	if (cost != NULL) {
++		*cost = c;
++	}
++
++	return 1;
++}
++
+ static php_password_algo php_password_determine_algo(const zend_string *hash)
+ {
+-	const char *h = ZSTR_VAL(hash);
+-	const size_t len = ZSTR_LEN(hash);
+-	if (len == 60 && h[0] == '$' && h[1] == '2' && h[2] == 'y') {
++	if (php_password_bcrypt_parse(hash, NULL)) {
+ 		return PHP_PASSWORD_BCRYPT;
+ 	}
+ #if HAVE_ARGON2LIB
