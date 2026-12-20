@@ -1,0 +1,42 @@
+Fix alignment in `zend_string_safe_alloc()`/`zend_string_safe_realloc()` (#23869)
+
+Upstream: https://github.com/php/php-src/commit/23970fab063e
+Adaptation: only the zend_string.h part ports to 7.x. 7.x has no fallible
+safe_*alloc variants, no mb_convert_buf (mbfl), and no ASan/overflow guards
+in Zend/zend_alloc.c; those hunks are not applicable. 7.3 already gets
+ZSTR_MAX_LEN from patch 0001, so the helper just uses it.
+The old offset aligned _ZSTR_STRUCT_SIZE(l) alone, undersizing the buffer
+when n*m+l crossed an alignment boundary; the new offset sizes the whole
+string like zend_string_alloc(n*m+l).
+--- a/Zend/zend_string.h
++++ b/Zend/zend_string.h
+@@ -142,9 +142,19 @@
+ 	return ret;
+ }
+ 
++/* Offset for safe_*alloc(n, m, offset) to size the string like zend_string_alloc(n * m + l). */
++static zend_always_inline size_t zend_string_safe_offset(size_t n, size_t m, size_t l)
++{
++	if (l > ZSTR_MAX_LEN) {
++		return SIZE_MAX; /* Rejected by the allocator. */
++	}
++	/* Works even if n * m wraps, allocator detects that overflow. */
++	return ZEND_MM_ALIGNED_SIZE(_ZSTR_STRUCT_SIZE(n * m + l)) - n * m;
++}
++
+ static zend_always_inline zend_string *zend_string_safe_alloc(size_t n, size_t m, size_t l, int persistent)
+ {
+-	zend_string *ret = (zend_string *)safe_pemalloc(n, m, ZEND_MM_ALIGNED_SIZE(_ZSTR_STRUCT_SIZE(l)), persistent);
++	zend_string *ret = (zend_string *)safe_pemalloc(n, m, zend_string_safe_offset(n, m, l), persistent);
+ 
+ 	GC_SET_REFCOUNT(ret, 1);
+ 	GC_TYPE_INFO(ret) = IS_STRING | ((persistent ? IS_STR_PERSISTENT : 0) << GC_FLAGS_SHIFT);
+@@ -247,7 +257,7 @@
+ 
+ 	if (!ZSTR_IS_INTERNED(s)) {
+ 		if (GC_REFCOUNT(s) == 1) {
+-			ret = (zend_string *)safe_perealloc(s, n, m, ZEND_MM_ALIGNED_SIZE(_ZSTR_STRUCT_SIZE(l)), persistent);
++			ret = (zend_string *)safe_perealloc(s, n, m, zend_string_safe_offset(n, m, l), persistent);
+ 			ZSTR_LEN(ret) = (n * m) + l;
+ 			zend_string_forget_hash_val(ret);
+ 			return ret;
