@@ -1,0 +1,108 @@
+ext/gd: keep brush and tile images alive while the destination uses them (GH-24444)\n\nFrom: lacatoire\nUpstream: https://github.com/php/php-src/commit/f87368b55e2b6518db472612545ed332dbb62439\nAdaptation: PHP 7.x GD images are resources, not objects, so there is no php_gd_image_object to hold zvals in. References to the brush/tile zvals are kept in a per-request ZEND_TLS HashTable keyed by the destination resource handle, released from php_free_gd_image() (with a re-entrancy guard for self-referential brush/tile). Self-referential images that keep themselves alive via the table are dropped with the request arena at shutdown; that bounded leak replaces the upstream GC cycle handling, which resources cannot participate in.\ndiff --git a/ext/gd/gd.c b/ext/gd/gd.c
+index fde93bb..63019cd 100644
+--- a/ext/gd/gd.c
++++ b/ext/gd/gd.c
+@@ -1051,11 +1051,75 @@ PHP_INI_BEGIN()
+ PHP_INI_END()
+ /* }}} */
+ 
++/* {{{ php_gd_brush_tile
++ *
++ * libgd only keeps a raw pointer to the brush and tile images, so the
++ * destination image must hold references to them for as long as it can be
++ * drawn with IMG_COLOR_BRUSHED / IMG_COLOR_TILED. PHP 7.x images are
++ * resources, so the references are kept in a per-request table keyed by
++ * the destination resource handle instead of in an object.
++ */
++typedef struct _php_gd_brush_tile {
++	zval brush;
++	zval tile;
++} php_gd_brush_tile;
++
++ZEND_TLS HashTable *php_gd_brush_tile_ht;
++ZEND_TLS zend_bool php_gd_image_freeing;
++ZEND_TLS zend_ulong php_gd_image_freeing_handle;
++
++static void php_gd_brush_tile_dtor(zend_ulong h, void *p, void *arg)
++{
++	php_gd_brush_tile *bt = (php_gd_brush_tile *) p;
++
++	zval_ptr_dtor(&bt->brush);
++	zval_ptr_dtor(&bt->tile);
++	efree(bt);
++}
++
++static void php_gd_keep_brush_tile(zend_resource *dst_rsrc, int is_brush, zval *src)
++{
++	php_gd_brush_tile *bt;
++
++	if (!php_gd_brush_tile_ht) {
++		ALLOC_HASHTABLE(php_gd_brush_tile_ht);
++		zend_hash_init(php_gd_brush_tile_ht, 8, NULL, php_gd_brush_tile_dtor, 0);
++	}
++
++	bt = zend_hash_index_find_ptr(php_gd_brush_tile_ht, (zend_ulong) dst_rsrc->handle);
++	if (!bt) {
++		bt = pemalloc(sizeof(*bt), 1);
++		ZVAL_UNDEF(&bt->brush);
++		ZVAL_UNDEF(&bt->tile);
++		zend_hash_index_add_new_ptr(php_gd_brush_tile_ht, (zend_ulong) dst_rsrc->handle, bt);
++	}
++
++	if (is_brush) {
++		zval_ptr_dtor(&bt->brush);
++		ZVAL_COPY(&bt->brush, src);
++	} else {
++		zval_ptr_dtor(&bt->tile);
++		ZVAL_COPY(&bt->tile, src);
++	}
++}
++/* }}} */
++
+ /* {{{ php_free_gd_image
+  */
+ static void php_free_gd_image(zend_resource *rsrc)
+ {
++	if (php_gd_image_freeing && php_gd_image_freeing_handle == (zend_ulong) rsrc->handle) {
++		/* Self-referential brush/tile: the outer call destroys the image. */
++		return;
++	}
++	php_gd_image_freeing = 1;
++	php_gd_image_freeing_handle = (zend_ulong) rsrc->handle;
++	if (php_gd_brush_tile_ht) {
++		zend_hash_index_del(php_gd_brush_tile_ht, (zend_ulong) rsrc->handle);
++	}
+ 	gdImageDestroy((gdImagePtr) rsrc->ptr);
++	php_gd_image_freeing = 0;
++	php_gd_image_freeing_handle = 0;
+ }
+ /* }}} */
+ 
+@@ -1254,6 +1318,9 @@ PHP_MSHUTDOWN_FUNCTION(gd)
+  */
+ PHP_RSHUTDOWN_FUNCTION(gd)
+ {
++	php_gd_brush_tile_ht = NULL;
++	php_gd_image_freeing = 0;
++	php_gd_image_freeing_handle = 0;
+ #ifdef HAVE_GD_FREETYPE
+ 	gdFontCacheShutdown();
+ #endif
+@@ -2179,6 +2246,8 @@ PHP_FUNCTION(imagesettile)
+ 
+ 	gdImageSetTile(im, tile);
+ 
++	php_gd_keep_brush_tile(Z_RES_P(IM), 0, TILE);
++
+ 	RETURN_TRUE;
+ }
+ /* }}} */
+@@ -2204,6 +2273,8 @@ PHP_FUNCTION(imagesetbrush)
+ 
+ 	gdImageSetBrush(im, tile);
+ 
++	php_gd_keep_brush_tile(Z_RES_P(IM), 1, TILE);
++
+ 	RETURN_TRUE;
+ }
+ /* }}} */
