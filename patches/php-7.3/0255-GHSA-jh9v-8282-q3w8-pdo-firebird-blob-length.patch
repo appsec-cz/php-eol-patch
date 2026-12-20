@@ -1,0 +1,26 @@
+PDO Firebird: truncate BLOBs to the bytes actually read (GHSA-jh9v-8282-q3w8)
+
+From: Alexandre Daubois
+Upstream: https://github.com/php/php-src/commit/83420fa622fd9f457cf12d96818a477bf03a6b57
+Adaptation: 7.x firebird_fetch_blob() fills a caller buffer and reports *len (including a historical *len++ terminator quirk). The fix truncates *len to cur_len, the number of bytes isc_get_segment() actually returned, and terminates at cur_len instead of at the announced length, so uninitialized heap bytes are no longer exposed on short reads.
+diff --git a/ext/pdo_firebird/firebird_statement.c b/ext/pdo_firebird/firebird_statement.c
+index 15888bf..9f7ee6b 100644
+--- a/ext/pdo_firebird/firebird_statement.c
++++ b/ext/pdo_firebird/firebird_statement.c
+@@ -321,12 +321,14 @@ static int firebird_fetch_blob(pdo_stmt_t *stmt, int colno, char **ptr, /* {{{ *
+ 			stat = isc_get_segment(H->isc_status, &blobh, &seg_len, chunk_size, &(*ptr)[cur_len]);
+ 		}
+ 
+-		(*ptr)[*len++] = '\0';
+-
+ 		if (H->isc_status[0] == 1 && (stat != 0 && stat != isc_segstr_eof && stat != isc_segment)) {
+ 			H->last_app_error = "Error reading from BLOB";
+ 			goto fetch_blob_end;
+ 		}
++
++		/* the server may send fewer bytes than the total length it announced */
++		(*ptr)[cur_len] = '\0';
++		*len = cur_len;
+ 	}
+ 	result = 1;
+ 
