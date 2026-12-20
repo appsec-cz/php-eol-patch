@@ -1,0 +1,50 @@
+Zend: throw TypeError instead of a fatal error when __debugInfo() returns a non-array
+
+Upstream: https://github.com/php/php-src/commit/4ae7f913df31
+Adaptation: 7.x zend_std_get_debug_info() takes zval *object and calls zend_call_method_with_0_params(); zend_type_error() does not exist in 7.x, so the invalid-return case throws zend_ce_type_error with an equivalent message (short type names via a local switch) and returns an empty array, and the EG(exception) guard is kept verbatim.
+diff --git a/Zend/zend_object_handlers.c b/Zend/zend_object_handlers.c
+index 266c257..1bb7f32 100644
+--- a/Zend/zend_object_handlers.c
++++ b/Zend/zend_object_handlers.c
+@@ -152,6 +152,12 @@ ZEND_API HashTable *zend_std_get_debug_info(zval *object, int *is_temp) /* {{{ *
+ 			: NULL;
+ 	}
+ 
++	if (EG(exception)) {
++		/* Method call will fail */
++		*is_temp = 1;
++		return zend_new_array(0);
++	}
++
+ 	zend_call_method_with_0_params(object, ce, &ce->__debugInfo, ZEND_DEBUGINFO_FUNC_NAME, &retval);
+ 	if (Z_TYPE(retval) == IS_ARRAY) {
+ 		if (!Z_REFCOUNTED(retval)) {
+@@ -172,9 +178,26 @@ ZEND_API HashTable *zend_std_get_debug_info(zval *object, int *is_temp) /* {{{ *
+ 		return ht;
+ 	}
+ 
+-	zend_error_noreturn(E_ERROR, ZEND_DEBUGINFO_FUNC_NAME "() must return an array");
++	{
++		const char *type_name;
++		switch (Z_TYPE(retval)) {
++			case IS_STRING: type_name = "string"; break;
++			case IS_LONG: type_name = "int"; break;
++			case IS_DOUBLE: type_name = "float"; break;
++			case IS_TRUE:
++			case IS_FALSE: type_name = "bool"; break;
++			case IS_ARRAY: type_name = "array"; break;
++			case IS_OBJECT: type_name = "object"; break;
++			case IS_NULL: type_name = "null"; break;
++			case IS_RESOURCE: type_name = "resource"; break;
++			default: type_name = "unknown"; break;
++		}
++		zend_throw_exception_ex(zend_ce_type_error, 0, "%s::__debugInfo() must return an array, %s returned", ZSTR_VAL(ce->name), type_name);
++	}
++	zval_ptr_dtor(&retval);
+ 
+-	return NULL; /* Compilers are dumb and don't understand that noreturn means that the function does NOT need a return value... */
++	*is_temp = 1;
++	return zend_new_array(0);
+ }
+ /* }}} */
+ 
