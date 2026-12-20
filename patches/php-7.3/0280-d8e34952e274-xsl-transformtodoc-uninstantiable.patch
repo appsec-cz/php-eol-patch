@@ -1,0 +1,16 @@
+ext/xsl: fix crash in transformToDoc() with an uninstantiable class\n\nFrom: Ilia Alshanetsky\nUpstream: https://github.com/php/php-src/commit/d8e34952e274711b22fa43a93884ee3c8b991f1c\nAdaptation: Direct port. In 7.3.33/7.4.33 the same code lives in PHP_FUNCTION(xsl_xsltprocessor_transform_to_doc) with the same unchecked object_init_ex(); RETURN_THROWS() does not exist in 7.x, so a failed init frees newdocp and returns with the pending exception.\ndiff --git a/ext/xsl/xsltprocessor.c b/ext/xsl/xsltprocessor.c
+index 182aab6..9232bcb 100644
+--- a/ext/xsl/xsltprocessor.c
++++ b/ext/xsl/xsltprocessor.c
+@@ -651,7 +651,10 @@ PHP_FUNCTION(xsl_xsltprocessor_transform_to_doc)
+ 				RETURN_FALSE;
+ 			}
+ 
+-			object_init_ex(return_value, ce);
++			if (UNEXPECTED(object_init_ex(return_value, ce) != SUCCESS)) {
++				xmlFreeDoc(newdocp);
++				return;
++			}
+ 
+ 			interndoc = Z_LIBXML_NODE_P(return_value);
+ 			php_libxml_increment_doc_ref(interndoc, newdocp);
