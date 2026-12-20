@@ -1,0 +1,18 @@
+ext/bz2: fix NULL dereference when compress.bzip2:// open fails in write mode
+
+From: Schwarzemann
+Upstream: https://github.com/php/php-src/commit/5dd84e74855962e65a58079d1ed5f55dc09f514a
+Adaptation: Direct port; the write-mode cleanup condition is identical in 7.3/7.4.
+diff --git a/ext/bz2/bz2.c b/ext/bz2/bz2.c
+index 7b54766..de680c9 100644
+--- a/ext/bz2/bz2.c
++++ b/ext/bz2/bz2.c
+@@ -299,7 +299,7 @@ PHP_BZ2_API php_stream *_php_stream_bz2open(php_stream_wrapper *wrapper,
+ 		/* remove the file created by php_stream_open_wrapper(), it is not needed since BZ2 functions
+ 		 * failed.
+ 		 */
+-		if (opened_path && !bz_file && mode[0] == 'w') {
++		if (opened_path && *opened_path && !bz_file && mode[0] == 'w') {
+ 			VCWD_UNLINK(ZSTR_VAL(*opened_path));
+ 		}
+ 	}
