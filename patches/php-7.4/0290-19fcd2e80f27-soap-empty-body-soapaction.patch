@@ -1,0 +1,30 @@
+ext/soap: guard against NULL func when SOAPAction resolves an operation with an empty Body
+
+Upstream: https://github.com/php/php-src/commit/19fcd2e80f27
+Adaptation: direct port; identical block in 7.3.33/7.4.33. deserialize_parameters() already tolerates a NULL params node when function->requestParameters is checked. In 7.x the NULL-func path is reachable via get_doc_function() for a document-style operation without parameters, not via SOAPAction (that resolution came with 63e0b9ccbfe, absent in 7.x). The upstream tests depend on 63e0b9ccbfe and are therefore not ported; this patch is compile-verified only.
+diff --git a/ext/soap/soap.c b/ext/soap/soap.c
+index 7429aeb..5e2ac8b 100644
+--- a/ext/soap/soap.c
++++ b/ext/soap/soap.c
+@@ -3667,13 +3667,16 @@ ignore_header:
+ 		}
+ 	}
+ 
+-	if (function && function->binding && function->binding->bindingType == BINDING_SOAP) {
+-		sdlSoapBindingFunctionPtr fnb = (sdlSoapBindingFunctionPtr)function->bindingAttributes;
+-		if (fnb->style == SOAP_RPC) {
++	/* func is NULL when the function was resolved via SOAPAction and the Body is empty */
++	if (func) {
++		if (function && function->binding && function->binding->bindingType == BINDING_SOAP) {
++			sdlSoapBindingFunctionPtr fnb = (sdlSoapBindingFunctionPtr)function->bindingAttributes;
++			if (fnb->style == SOAP_RPC) {
++				func = func->children;
++			}
++		} else {
+ 			func = func->children;
+ 		}
+-	} else {
+-		func = func->children;
+ 	}
+ 	deserialize_parameters(func, function, num_params, parameters);
+ 
