@@ -1,0 +1,92 @@
+ext/standard: fix array_udiff_assoc() and array_uintersect_assoc() clobbering the user comparison callback\n\nFrom: lacatoire\nUpstream: https://github.com/php/php-src/commit/c2a963672051f4185651fff4273b9a74849c42f9\nAdaptation: PHP 7.x php_array_diff_key()/php_array_intersect_key() use early return/RETURN_NULL() instead of RETURN_THROWS() and parse the callback only for the user-compare type; the PHP_ARRAY_CMP_FUNC_* macros already exist in 7.x. Backup is taken at function entry and restore is added on every exit path.\ndiff --git a/ext/standard/array.c b/ext/standard/array.c
+index cd2e528..340714c 100644
+--- a/ext/standard/array.c
++++ b/ext/standard/array.c
+@@ -4685,6 +4685,9 @@ static void php_array_intersect_key(INTERNAL_FUNCTION_PARAMETERS, int data_compa
+ 	zval *val, *data;
+ 	int req_args;
+ 	char *param_spec;
++	PHP_ARRAY_CMP_FUNC_VARS;
++
++	PHP_ARRAY_CMP_FUNC_BACKUP();
+ 
+ 	/* Get the argument count */
+ 	argc = ZEND_NUM_ARGS();
+@@ -4706,16 +4709,19 @@ static void php_array_intersect_key(INTERNAL_FUNCTION_PARAMETERS, int data_compa
+ 
+ 	if (argc < req_args) {
+ 		php_error_docref(NULL, E_WARNING, "at least %d parameters are required, %d given", req_args, argc);
++		PHP_ARRAY_CMP_FUNC_RESTORE();
+ 		return;
+ 	}
+ 
+ 	if (zend_parse_parameters(ZEND_NUM_ARGS(), param_spec, &args, &argc, &BG(user_compare_fci), &BG(user_compare_fci_cache)) == FAILURE) {
++		PHP_ARRAY_CMP_FUNC_RESTORE();
+ 		return;
+ 	}
+ 
+ 	for (i = 0; i < argc; i++) {
+ 		if (Z_TYPE(args[i]) != IS_ARRAY) {
+ 			php_error_docref(NULL, E_WARNING, "Expected parameter %d to be an array, %s given", i + 1, zend_zval_type_name(&args[i]));
++			PHP_ARRAY_CMP_FUNC_RESTORE();
+ 			RETURN_NULL();
+ 		}
+ 	}
+@@ -4765,6 +4771,8 @@ static void php_array_intersect_key(INTERNAL_FUNCTION_PARAMETERS, int data_compa
+ 			}
+ 		}
+ 	}
++
++	PHP_ARRAY_CMP_FUNC_RESTORE();
+ }
+ /* }}} */
+ 
+@@ -5099,24 +5107,31 @@ static void php_array_diff_key(INTERNAL_FUNCTION_PARAMETERS, int data_compare_ty
+ 	int (*diff_data_compare_func)(zval *, zval *) = NULL;
+ 	zend_bool ok;
+ 	zval *val, *data;
++	PHP_ARRAY_CMP_FUNC_VARS;
++
++	PHP_ARRAY_CMP_FUNC_BACKUP();
+ 
+ 	/* Get the argument count */
+ 	argc = ZEND_NUM_ARGS();
+ 	if (data_compare_type == DIFF_COMP_DATA_USER) {
+ 		if (argc < 3) {
+ 			php_error_docref(NULL, E_WARNING, "at least 3 parameters are required, %d given", ZEND_NUM_ARGS());
++			PHP_ARRAY_CMP_FUNC_RESTORE();
+ 			return;
+ 		}
+ 		if (zend_parse_parameters(ZEND_NUM_ARGS(), "+f", &args, &argc, &BG(user_compare_fci), &BG(user_compare_fci_cache)) == FAILURE) {
++			PHP_ARRAY_CMP_FUNC_RESTORE();
+ 			return;
+ 		}
+ 		diff_data_compare_func = zval_user_compare;
+ 	} else {
+ 		if (argc < 2) {
+ 			php_error_docref(NULL, E_WARNING, "at least 2 parameters are required, %d given", ZEND_NUM_ARGS());
++			PHP_ARRAY_CMP_FUNC_RESTORE();
+ 			return;
+ 		}
+ 		if (zend_parse_parameters(ZEND_NUM_ARGS(), "+", &args, &argc) == FAILURE) {
++			PHP_ARRAY_CMP_FUNC_RESTORE();
+ 			return;
+ 		}
+ 		if (data_compare_type == DIFF_COMP_DATA_INTERNAL) {
+@@ -5127,6 +5142,7 @@ static void php_array_diff_key(INTERNAL_FUNCTION_PARAMETERS, int data_compare_ty
+ 	for (i = 0; i < argc; i++) {
+ 		if (Z_TYPE(args[i]) != IS_ARRAY) {
+ 			php_error_docref(NULL, E_WARNING, "Expected parameter %d to be an array, %s given", i + 1, zend_zval_type_name(&args[i]));
++			PHP_ARRAY_CMP_FUNC_RESTORE();
+ 			RETURN_NULL();
+ 		}
+ 	}
+@@ -5176,6 +5192,8 @@ static void php_array_diff_key(INTERNAL_FUNCTION_PARAMETERS, int data_compare_ty
+ 			}
+ 		}
+ 	}
++
++	PHP_ARRAY_CMP_FUNC_RESTORE();
+ }
+ /* }}} */
+ 
