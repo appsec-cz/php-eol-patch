@@ -1,0 +1,35 @@
+ext/dom: DOMElement::setAttributeNode() legacy attribute replacement restored.
+
+Upstream: https://github.com/php/php-src/commit/349c2b0
+Adaptation: 7.x has no dom_element_set_attribute_node_common()/dom_remove_attribute()
+helper, so the duplicate-namespace removal is inlined in dom_element_set_attribute_node()
+(xmlHasNsProp + xmlUnlinkNode, as in the existing 7.x code paths). setAttributeNodeNS()
+is unchanged. The setAttributeNS() empty-namespace guard uses
+xmlHasNsProp(elemp, localname, NULL) so only a no-namespace attribute is touched.
+--- a/ext/dom/element.c
++++ b/ext/dom/element.c
+@@ -570,6 +570,15 @@
+ 		xmlUnlinkNode((xmlNodePtr) attrp);
+ 	}
+ 
++	if (attrp->ns != NULL) {
++		/* Legacy replacement above matches by qualified name (first match);
++		 * also drop a duplicate in the new attribute's own namespace. */
++		xmlAttr *dupattrp = xmlHasNsProp(nodep, attrp->name, attrp->ns->href);
++		if (dupattrp != NULL && dupattrp->type != XML_ATTRIBUTE_DECL) {
++			xmlUnlinkNode((xmlNodePtr) dupattrp);
++		}
++	}
++
+ 	if (attrp->doc == NULL && nodep->doc != NULL) {
+ 		attrobj->document = intern->document;
+ 		php_libxml_increment_doc_ref((php_libxml_node_object *)attrobj, NULL);
+@@ -840,7 +849,7 @@
+ 				errorcode = INVALID_CHARACTER_ERR;
+ 				stricterror = 1;
+ 			} else {
+-				attr = xmlHasProp(elemp, (xmlChar *)localname);
++				attr = xmlHasNsProp(elemp, (xmlChar *)localname, NULL);
+ 				if (attr != NULL && attr->type != XML_ATTRIBUTE_DECL) {
+ 					node_list_unlink(attr->children);
+ 				}
