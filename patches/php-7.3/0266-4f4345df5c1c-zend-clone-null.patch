@@ -1,0 +1,85 @@
+Zend: ZEND_CLONE null dereference when the clone handler returns NULL\n\nFrom: David Carlier\nUpstream: https://github.com/php/php-src/commit/4f4345df5c1c10d7740e6ce12d94e21aeb28d7b8\nAdaptation: PHP 7.x ships zend_vm_execute.h pre-generated and make does not regenerate it, so the guard is applied both to the single ZEND_CLONE handler in zend_vm_def.h and to all four generated specialisations in zend_vm_execute.h (one frees op1 via zval_ptr_dtor_nogc(free_op1), the other three do not). The upstream FFI test cannot run here (7.3 has no FFI; 7.4 builds without --enable-ffi), so verification is apply + build plus a __clone exception propagation test.\ndiff --git a/Zend/zend_vm_def.h b/Zend/zend_vm_def.h
+index 1b4eb57..856a6d4 100644
+--- a/Zend/zend_vm_def.h
++++ b/Zend/zend_vm_def.h
+@@ -5068,7 +5068,14 @@ ZEND_VM_COLD_CONST_HANDLER(110, ZEND_CLONE, CONST|TMPVAR|UNUSED|THIS|CV, ANY)
+ 		}
+ 	}
+ 
+-	ZVAL_OBJ(EX_VAR(opline->result.var), clone_call(obj));
++	zend_object *cloned = clone_call(obj);
++	if (UNEXPECTED(!cloned)) {
++		ZEND_ASSERT(EG(exception));
++		FREE_OP1();
++		ZVAL_UNDEF(EX_VAR(opline->result.var));
++		HANDLE_EXCEPTION();
++	}
++	ZVAL_OBJ(EX_VAR(opline->result.var), cloned);
+ 
+ 	FREE_OP1();
+ 	ZEND_VM_NEXT_OPCODE_CHECK_EXCEPTION();
+diff --git a/Zend/zend_vm_execute.h b/Zend/zend_vm_execute.h
+index be8b2b3..c22073a 100644
+--- a/Zend/zend_vm_execute.h
++++ b/Zend/zend_vm_execute.h
+@@ -3146,7 +3146,13 @@ static ZEND_VM_COLD ZEND_OPCODE_HANDLER_RET ZEND_FASTCALL ZEND_CLONE_SPEC_CONST_
+ 		}
+ 	}
+ 
+-	ZVAL_OBJ(EX_VAR(opline->result.var), clone_call(obj));
++	zend_object *cloned = clone_call(obj);
++	if (UNEXPECTED(!cloned)) {
++		ZEND_ASSERT(EG(exception));
++		ZVAL_UNDEF(EX_VAR(opline->result.var));
++		HANDLE_EXCEPTION();
++	}
++	ZVAL_OBJ(EX_VAR(opline->result.var), cloned);
+ 
+ 	ZEND_VM_NEXT_OPCODE_CHECK_EXCEPTION();
+ }
+@@ -12449,7 +12455,14 @@ static ZEND_OPCODE_HANDLER_RET ZEND_FASTCALL ZEND_CLONE_SPEC_TMPVAR_HANDLER(ZEND
+ 		}
+ 	}
+ 
+-	ZVAL_OBJ(EX_VAR(opline->result.var), clone_call(obj));
++	zend_object *cloned = clone_call(obj);
++	if (UNEXPECTED(!cloned)) {
++		ZEND_ASSERT(EG(exception));
++		zval_ptr_dtor_nogc(free_op1);
++		ZVAL_UNDEF(EX_VAR(opline->result.var));
++		HANDLE_EXCEPTION();
++	}
++	ZVAL_OBJ(EX_VAR(opline->result.var), cloned);
+ 
+ 	zval_ptr_dtor_nogc(free_op1);
+ 	ZEND_VM_NEXT_OPCODE_CHECK_EXCEPTION();
+@@ -30551,7 +30564,13 @@ static ZEND_OPCODE_HANDLER_RET ZEND_FASTCALL ZEND_CLONE_SPEC_UNUSED_HANDLER(ZEND
+ 		}
+ 	}
+ 
+-	ZVAL_OBJ(EX_VAR(opline->result.var), clone_call(obj));
++	zend_object *cloned = clone_call(obj);
++	if (UNEXPECTED(!cloned)) {
++		ZEND_ASSERT(EG(exception));
++		ZVAL_UNDEF(EX_VAR(opline->result.var));
++		HANDLE_EXCEPTION();
++	}
++	ZVAL_OBJ(EX_VAR(opline->result.var), cloned);
+ 
+ 	ZEND_VM_NEXT_OPCODE_CHECK_EXCEPTION();
+ }
+@@ -37338,7 +37357,13 @@ static ZEND_OPCODE_HANDLER_RET ZEND_FASTCALL ZEND_CLONE_SPEC_CV_HANDLER(ZEND_OPC
+ 		}
+ 	}
+ 
+-	ZVAL_OBJ(EX_VAR(opline->result.var), clone_call(obj));
++	zend_object *cloned = clone_call(obj);
++	if (UNEXPECTED(!cloned)) {
++		ZEND_ASSERT(EG(exception));
++		ZVAL_UNDEF(EX_VAR(opline->result.var));
++		HANDLE_EXCEPTION();
++	}
++	ZVAL_OBJ(EX_VAR(opline->result.var), cloned);
+ 
+ 	ZEND_VM_NEXT_OPCODE_CHECK_EXCEPTION();
+ }
