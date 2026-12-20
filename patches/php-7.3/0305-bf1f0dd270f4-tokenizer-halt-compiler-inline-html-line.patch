@@ -1,0 +1,26 @@
+Tokenizer: correct line for T_INLINE_HTML after __halt_compiler()?> and a newline
+
+Upstream: https://github.com/php/php-src/commit/bf1f0dd270f4
+Adaptation: Direct port; 7.x tokenize()/on_event() have the same two T_INLINE_HTML sites but a simpler add_token() signature. Test drops the PhpToken::tokenize() check (PHP 8.0+).
+diff --git a/ext/tokenizer/tokenizer.c b/ext/tokenizer/tokenizer.c
+index 17bb756..cd16996 100644
+--- a/ext/tokenizer/tokenizer.c
++++ b/ext/tokenizer/tokenizer.c
+@@ -159,7 +159,7 @@ static zend_bool tokenize(zval *return_value, zend_string *source)
+ 				/* fetch the rest into a T_INLINE_HTML */
+ 				if (zendcursor != zendlimit) {
+ 					add_token(return_value, T_INLINE_HTML,
+-						zendcursor, zendlimit - zendcursor, token_line);
++						zendcursor, zendlimit - zendcursor, token_line + CG(increment_lineno));
+ 				}
+ 				break;
+ 			}
+@@ -210,7 +210,7 @@ void on_event(zend_php_scanner_event event, int token, int line, void *context)
+ 		case ON_STOP:
+ 			if (LANG_SCNG(yy_cursor) != LANG_SCNG(yy_limit)) {
+ 				add_token(token_stream, T_INLINE_HTML, LANG_SCNG(yy_cursor),
+-					LANG_SCNG(yy_limit) - LANG_SCNG(yy_cursor), CG(zend_lineno));
++					LANG_SCNG(yy_limit) - LANG_SCNG(yy_cursor), CG(zend_lineno) + CG(increment_lineno));
+ 			}
+ 			break;
+ 	}
