@@ -1,0 +1,32 @@
+mysqlnd: escape gb18030 lead bytes that do not start a valid character (GHSA-2pc2-jj6q-5rph)
+
+From: Kentaro Takeda
+Upstream: https://github.com/php/php-src/commit/d4ef038cf4e50cd122a05b43236150044f81e412
+Adaptation: Straight port; the function body is identical in 7.3.33/7.4.33.
+diff --git a/ext/mysqlnd/mysqlnd_charset.c b/ext/mysqlnd/mysqlnd_charset.c
+index 04dcd82..8046049 100644
+--- a/ext/mysqlnd/mysqlnd_charset.c
++++ b/ext/mysqlnd/mysqlnd_charset.c
+@@ -439,20 +439,8 @@ static unsigned int mysqlnd_mbcharlen_utf32(unsigned int utf32 __attribute((unus
+ 
+ static unsigned int mysqlnd_mbcharlen_gb18030(unsigned int c)
+ {
+-	if (c <= 0xFF) {
+-		return !is_gb18030_odd(c);
+-	}
+-	if (c > 0xFFFF || !is_gb18030_odd((c >> 8) & 0xFF)) {
+-		return 0;
+-	}
+-	if (is_gb18030_even_2((c & 0xFF))) {
+-	    return 2;
+-	}
+-	if (is_gb18030_even_4((c & 0xFF))) {
+-		return 4;
+-	}
+-
+-	return 0;
++	/* A lead byte starts a 2 or 4 byte character. */
++	return (is_gb18030_odd(c)) ? 2 : 1;
+ }
+ 
+ 
