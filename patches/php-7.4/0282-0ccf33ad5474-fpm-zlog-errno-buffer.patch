@@ -1,0 +1,13 @@
+sapi/fpm: fix log overflow when errno text exceeds the buffer (GH-25648)\n\nFrom: Jorg Sowa\nUpstream: https://github.com/php/php-src/commit/0ccf33ad5474b30bd758c979e8072321ec354adc\nAdaptation: Direct port; the vzlog() errno branch is identical in 7.3.33/7.4.33.\ndiff --git a/sapi/fpm/fpm/zlog.c b/sapi/fpm/fpm/zlog.c
+index 4808447..fcc3e7b 100644
+--- a/sapi/fpm/fpm/zlog.c
++++ b/sapi/fpm/fpm/zlog.c
+@@ -222,7 +222,7 @@ void vzlog(const char *function, int line, int flags, const char *fmt, va_list a
+ 		if (flags & ZLOG_HAVE_ERRNO) {
+ 			len += snprintf(buf + len, buf_size - len,
+ 					": %s (%d)", strerror(saved_errno), saved_errno);
+-			if (len >= zlog_limit) {
++			if (len >= zlog_limit || len >= buf_size) {
+ 				truncated = 1;
+ 			}
+ 		}
