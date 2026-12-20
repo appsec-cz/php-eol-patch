@@ -1,0 +1,17 @@
+Standard: accept a stream context "options" element held by reference
+
+Upstream: https://github.com/php/php-src/commit/cfe29b5e13f9
+Adaptation: Direct port; zend_hash_str_find_deref() exists in 7.3/7.4. Test drops the invalid-by-ref-options case: 7.x only raises E_WARNING there instead of throwing TypeError.
+diff --git a/ext/standard/streamsfuncs.c b/ext/standard/streamsfuncs.c
+index 1a8bd01..265bc88 100644
+--- a/ext/standard/streamsfuncs.c
++++ b/ext/standard/streamsfuncs.c
+@@ -939,7 +939,7 @@ static int parse_context_params(php_stream_context *context, zval *params)
+ 		ZVAL_COPY(&context->notifier->ptr, tmp);
+ 		context->notifier->dtor = user_space_stream_notifier_dtor;
+ 	}
+-	if (NULL != (tmp = zend_hash_str_find(Z_ARRVAL_P(params), "options", sizeof("options")-1))) {
++	if (NULL != (tmp = zend_hash_str_find_deref(Z_ARRVAL_P(params), "options", sizeof("options")-1))) {
+ 		if (Z_TYPE_P(tmp) == IS_ARRAY) {
+ 			parse_context_options(context, tmp);
+ 		} else {
