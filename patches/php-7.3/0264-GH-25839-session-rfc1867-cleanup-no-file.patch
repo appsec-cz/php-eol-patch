@@ -1,0 +1,26 @@
+ext/session: do not run rfc1867 upload progress cleanup when no file was uploaded (GH-25839)\n\nFrom: Hohphu\nUpstream: https://github.com/php/php-src/commit/c1c68716d5084a0816f12ce52fe7602dbf14c8b4\nAdaptation: Direct port; the MULTIPART_EVENT_END handling in 7.3.33/7.4.33 is identical to the upstream pre-image.\ndiff --git a/ext/session/session.c b/ext/session/session.c
+index 52b9da3..b6449c0 100644
+--- a/ext/session/session.c
++++ b/ext/session/session.c
+@@ -3304,16 +3304,14 @@ static int php_session_rfc1867_callback(unsigned int event, void *event_data, vo
+ 		case MULTIPART_EVENT_END: {
+ 			multipart_event_end *data = (multipart_event_end *) event_data;
+ 
+-			if (Z_TYPE(progress->sid) && progress->key.s) {
++			if (Z_TYPE(progress->sid) && progress->key.s && !Z_ISUNDEF(progress->data)) {
+ 				if (PS(rfc1867_cleanup)) {
+ 					php_session_rfc1867_cleanup(progress);
+ 				} else {
+-					if (!Z_ISUNDEF(progress->data)) {
+-						SEPARATE_ARRAY(&progress->data);
+-						add_assoc_bool_ex(&progress->data, "done", sizeof("done") - 1, 1);
+-						Z_LVAL_P(progress->post_bytes_processed) = data->post_bytes_processed;
+-						php_session_rfc1867_update(progress, 1);
+-					}
++					SEPARATE_ARRAY(&progress->data);
++					add_assoc_bool_ex(&progress->data, "done", sizeof("done") - 1, 1);
++					Z_LVAL_P(progress->post_bytes_processed) = data->post_bytes_processed;
++					php_session_rfc1867_update(progress, 1);
+ 				}
+ 				php_rshutdown_session_globals();
+ 			}
