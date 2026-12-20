@@ -1,0 +1,18 @@
+ext/phar: phar_archive_delref() double free on shared archive at shutdown (GH-25722)
+
+From: David Carlier
+Upstream: https://github.com/php/php-src/commit/972d6673fc25046129cdf986fcbf0e22be5412e0
+Adaptation: 7.3.33/7.4.33 phar_archive_delref() has no remove_fname_cache flag; the equivalent fname-map deletion is the empty-manifest branch when refcount reaches 0. Guard it with PHAR_G(request_ends), which RSHUTDOWN sets before destroying phar_fname_map (request_done is set only afterwards). The refcount<0 branch already guards on request_done.
+diff --git a/ext/phar/phar.c b/ext/phar/phar.c
+index ecab916..acb6a46 100644
+--- a/ext/phar/phar.c
++++ b/ext/phar/phar.c
+@@ -292,7 +292,7 @@ int phar_archive_delref(phar_archive_data *phar) /* {{{ */
+ 		if (!zend_hash_num_elements(&phar->manifest)) {
+ 			/* this is a new phar that has perhaps had an alias/metadata set, but has never
+ 			been flushed */
+-			if (zend_hash_str_del(&(PHAR_G(phar_fname_map)), phar->fname, phar->fname_len) != SUCCESS) {
++			if (PHAR_G(request_ends) || zend_hash_str_del(&(PHAR_G(phar_fname_map)), phar->fname, phar->fname_len) != SUCCESS) {
+ 				phar_destroy_phar_data(phar);
+ 			}
+ 			return 1;
