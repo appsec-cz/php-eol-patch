@@ -1,0 +1,18 @@
+ext/mysqlnd: fix leak when re-preparing a mysqlnd statement after a failed prepare
+
+From: Kamil Tekiela
+Upstream: https://github.com/php/php-src/commit/81d097607d6c20d3e4808b721da6cf9d43db9efd
+Adaptation: Direct port; the prepare() cleanup condition is identical in 7.3/7.4. Upstream test requires the PHP 8.x mysqli fake_server.inc harness, which does not exist in 7.x; verified by compilation only.
+diff --git a/ext/mysqlnd/mysqlnd_ps.c b/ext/mysqlnd/mysqlnd_ps.c
+index ce0ad01..03de399 100644
+--- a/ext/mysqlnd/mysqlnd_ps.c
++++ b/ext/mysqlnd/mysqlnd_ps.c
+@@ -414,7 +414,7 @@ MYSQLND_METHOD(mysqlnd_stmt, prepare)(MYSQLND_STMT * const s, const char * const
+ 	SET_EMPTY_ERROR(stmt->error_info);
+ 	SET_EMPTY_ERROR(conn->error_info);
+ 
+-	if (stmt->state > MYSQLND_STMT_INITTED) {
++	if (stmt->state > MYSQLND_STMT_INITTED || stmt->stmt_id) {
+ 		/* See if we have to clean the wire */
+ 		if (stmt->state == MYSQLND_STMT_WAITING_USE_OR_STORE) {
+ 			/* Do implicit use_result and then flush the result */
