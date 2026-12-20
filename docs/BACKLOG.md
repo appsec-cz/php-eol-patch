@@ -569,3 +569,39 @@ Verification (2026-12-14):
 - 0243 (`webphar_empty_file`) and 0244 (`gh26180`) skip locally for environment reasons: `webPhar()` needs an HTTP request context (CGI), which the `--disable-cgi` builds do not provide, and the pdo_odbc test needs a live SQL Server DSN. Both fixes were verified by code review against the upstream diffs and upstream CI; the 0244 upstream test carries an `XFAIL` for SQL Server rejecting long cursor names.
 - Sweeps of `ext/dom/tests` plus `ext/standard/tests/general_functions`: 7.4 was clean (501 tests, 454 run, 47 skipped, 0 failed). 7.3 had four failures (`DOMDocument_loadXML_error1`, `DOMDocument_load_error1`, `bug43364`, `bug80268`), all pre-existing libxml2-version environment issues: the same four tests fail identically on a tree without 0241-0247 (7.3 plus only the 2026-12-08 batch), so they are not regressions from this batch (477 passed, 50 skipped).
 - Test adaptations for 7.x: the 7.3 `gh24777` test passes `cmd_args` as a string, because 7.3's `php_cli_server.inc` interpolates it while 7.4/8.x spread an array; the 0242 test keeps only the first two `DOMDocument` blocks (the 8.4+ `Dom\XMLDocument`/`Dom\HTMLDocument` blocks are dropped); the 0246 test drops the trailing `intl_get_error_message()`/`U_ZERO_ERROR` assertion, because 7.x intl does not clear the error state on success the way 8.x does.
+
+## Upstream review (2026-12-17 releases)
+
+Tier 2 of the 17 Dec 2026 releases (8.6.1, 8.5.14, 8.4.29, 8.3.38, 8.2.37) was
+backported as `0275`–`0293` to both branches, each patch tested in Docker
+(Ubuntu 20.04, `--disable-all` plus the extension set in
+`docker/build-and-test.sh`) before commit. `0277` is deferred (below).
+
+| Patch | Upstream | Issue | Notes |
+| --- | --- | --- | --- |
+| 0275 | `3dce06fed436` | pdo_dblib | `persistent_shutdown()` decremented `dbh->refcount` without the shutdown guard; compile-verified only (FreeTDS via `docker/build-dblib-check.sh`), needs a live Sybase server for a runtime test. |
+| 0276 | `5edd2a150fbd` | pdo_pgsql | Omitted-parameter UAF in `PDO_PARAM_EVT_FREE`; compile-verified only (needs a live PostgreSQL server). |
+| 0278 | `2f83f3aa374c` | pdo_sqlite | Stepping guard for collations/user functions; 5 adapted tests pass on both branches. |
+| 0279 | `0edaacebef0c` | pdo_mysql | memset of the retry state after a failed statement; compile-verified only (needs a live MySQL server). |
+| 0280 | `d8e34952e274` | ext/xsl | `transformToDoc()` with an uninstantiable return class; test adapted (no `Dom\` namespace, `get_class()`). |
+| 0281 | `b5ddbf0f0850` | ext/intl | Uninitialized DateTime in a subclass; test passes on both branches. |
+| 0282 | `0ccf33ad5474` | sapi/fpm | vzlog errno buffer bound; test rewritten for the 7.x FPM tester (no `expectLogPattern()`). |
+| 0283 | `9aa9d4c93bb` | sapi/fpm | `access.format` unterminated `%{`; test runs `php-fpm -t` directly. |
+| 0284 | `9af71942c661` | ext/phar | `setSignatureAlgorithm(OPENSSL)` kept a copy of the key; ported with 7.x `zend_string *` signatures. |
+| 0285 | `972d6673fc25` | ext/phar | Double free of an archive shared by objects outliving request shutdown; guarded on `PHAR_G(request_ends)`. |
+| 0286 | `edfc0da2dfd5` | ext/phar | Open-handle use-after-free on unset/flush; `fp_refs` stream-refcount tracking; 10 tests pass on both branches (7.3 `fread()` returns `""`, not `false`). |
+| 0287 | `51d440cbc62f` | ext/dom | `registerNodeClass()` now resolves class constants; 7.x uses `ZEND_ACC_EXPLICIT_ABSTRACT_CLASS` for abstract classes and typed-property/undefined-class constant expressions for the failure case. |
+| 0288 | `3a82d70397bb` | ext/zip | Error handler throwing on implicit close at shutdown; `zend_try`/`zend_catch` around the warning with re-bailout after cleanup (no `bailout_callback` in 7.x). |
+| 0289 | `2396a0c12243` | ext/standard | `consumed` filter seeked on `PSFS_FLAG_FLUSH_CLOSE`; test passes on both branches. |
+| 0290 | `19fcd2e80f27` | ext/soap | NULL `func` guard for an empty Body; compile-verified only — the upstream tests need `63e0b9ccbfe` (SOAPAction function resolution), absent in 7.x. |
+| 0291 | `f6a14fca02a3` | ext/sodium | In-place writes forgot the cached string hash/UTF-8 flag; test passes on both branches. |
+| 0292 | `f603ffb0fc02` | ext/iconv | Negative `line-length` clamped to 0; test passes on both branches. |
+| 0293 | `482c6a2644b5` | ext/opcache | `filename_is_in_cache()` holds the read lock; no upstream test, compile-verified only. |
+
+Deferred:
+
+- `0277` (`8df4a4dbd9c4`, pdo_pgsql notice-callback GC): 7.x
+  `pdo_dbh_methods` has no `get_gc`/`scanner` slots and `dbh_get_gc`
+  reports only `def_stmt_ctor_args`; porting would require adding a whole
+  GC/scanner plumbing layer, and its tests need a live PostgreSQL server.
+  Not backported.
