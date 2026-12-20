@@ -1,0 +1,21 @@
+ext/simplexml: report the by-reference tmp value to the cycle collector
+
+From: lacatoire
+Upstream: https://github.com/php/php-src/commit/2008209faf5b0eb462b4855406c8548021a24583
+Adaptation: Direct port. In 7.x sxe_get_gc() takes zval *object and fetches via Z_SXEOBJ_P(), but the fix is identical: expose &sxe->tmp with *n = 1 instead of NULL/0.
+diff --git a/ext/simplexml/simplexml.c b/ext/simplexml/simplexml.c
+index 2cdff0e..fb3d259 100644
+--- a/ext/simplexml/simplexml.c
++++ b/ext/simplexml/simplexml.c
+@@ -1253,8 +1253,9 @@ static HashTable *sxe_get_gc(zval *object, zval **table, int *n) /* {{{ */ {
+ 	php_sxe_object *sxe;
+ 	sxe = Z_SXEOBJ_P(object);
+ 
+-	*table = NULL;
+-	*n = 0;
++	/* sxe->tmp is handed out by reference and can hold the element itself */
++	*table = &sxe->tmp;
++	*n = 1;
+ 	return sxe->properties;
+ }
+ /* }}} */
