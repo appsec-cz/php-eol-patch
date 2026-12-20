@@ -1,0 +1,41 @@
+ext/opcache: hold the read lock in filename_is_in_cache() and check accelerator_enabled
+
+Upstream: https://github.com/php/php-src/commit/482c6a2644b5
+Adaptation: direct port of the locking/ret-restructure; 7.3.33 builds the zend_file_handle inline instead of zend_stream_init_filename() and 7.4.33 uses zend_stream_init_filename() - both keep their own handle setup. No upstream test.
+diff --git a/ext/opcache/zend_accelerator_module.c b/ext/opcache/zend_accelerator_module.c
+index 88f3dd7..95fc129 100644
+--- a/ext/opcache/zend_accelerator_module.c
++++ b/ext/opcache/zend_accelerator_module.c
+@@ -333,6 +333,12 @@ static int filename_is_in_cache(zend_string *filename)
+ {
+ 	char *key;
+ 	int key_length;
++	int ret = 0;
++
++	/* The hash may be cleaned by a restart: only look it up while holding the read lock */
++	if (!ZCG(accelerator_enabled) || accelerator_shm_read_lock() != SUCCESS) {
++		return 0;
++	}
+ 
+ 	key = accel_make_persistent_key(ZSTR_VAL(filename), ZSTR_LEN(filename), &key_length);
+ 	if (key != NULL) {
+@@ -341,14 +347,15 @@ static int filename_is_in_cache(zend_string *filename)
+ 			if (ZCG(accel_directives).validate_timestamps) {
+ 				zend_file_handle handle;
+ 				zend_stream_init_filename(&handle, ZSTR_VAL(filename));
+-				return validate_timestamp_and_record_ex(persistent_script, &handle) == SUCCESS;
++				ret = validate_timestamp_and_record_ex(persistent_script, &handle) == SUCCESS ? 1 : 0;
++			} else {
++				ret = 1;
+ 			}
+-
+-			return 1;
+ 		}
+ 	}
+ 
+-	return 0;
++	accelerator_shm_read_unlock();
++	return ret;
+ }
+ 
+ static int accel_file_in_cache(INTERNAL_FUNCTION_PARAMETERS)
