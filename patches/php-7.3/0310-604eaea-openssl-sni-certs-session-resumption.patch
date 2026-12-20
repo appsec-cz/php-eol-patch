@@ -1,0 +1,55 @@
+ext/openssl: share server SNI certs with streams seeded from a session stream
+
+Upstream: https://github.com/php/php-src/commit/604eaea
+Adaptation: 7.x has no parent_sslsock parameter: the session parent is cparam->inputs.session->abstract. php_openssl_share_server_sni() is added after php_openssl_enable_server_sni() and called from the session block after SSL_copy_session_id(); it also registers the servername callback, which 7.x only sets inside php_openssl_enable_server_sni().
+diff --git a/ext/openssl/xp_ssl.c b/ext/openssl/xp_ssl.c
+index d79c325..43fe195 100644
+--- a/ext/openssl/xp_ssl.c
++++ b/ext/openssl/xp_ssl.c
+@@ -1511,6 +1511,36 @@ static int php_openssl_enable_server_sni(php_stream *stream, php_openssl_netstre
+ }
+ /* }}} */
+ 
++static void php_openssl_share_server_sni(php_stream *stream, php_openssl_netstream_data_t *sslsock,
++		const php_openssl_netstream_data_t *parent_sslsock)
++{
++	if (sslsock->sni_certs || !parent_sslsock->sni_certs || !parent_sslsock->sni_cert_count) {
++		return;
++	}
++
++	int persistent = php_stream_is_persistent(stream);
++	unsigned count = 0;
++
++	sslsock->sni_certs = safe_pemalloc(parent_sslsock->sni_cert_count,
++		sizeof(php_openssl_sni_cert_t), 0, persistent);
++
++	for (unsigned i = 0; i < parent_sslsock->sni_cert_count; i++) {
++		const php_openssl_sni_cert_t *parent_cert = &parent_sslsock->sni_certs[i];
++		if (!parent_cert->ctx) {
++			continue;
++		}
++		SSL_CTX_up_ref(parent_cert->ctx);
++		sslsock->sni_certs[count].ctx = parent_cert->ctx;
++		sslsock->sni_certs[count].name = pestrdup(parent_cert->name, persistent);
++		count++;
++	}
++
++	sslsock->sni_cert_count = count;
++	if (count) {
++		SSL_CTX_set_tlsext_servername_callback(sslsock->ctx, php_openssl_server_sni_callback);
++	}
++}
++
+ static void php_openssl_enable_client_sni(php_stream *stream, php_openssl_netstream_data_t *sslsock) /* {{{ */
+ {
+ 	zval *val;
+@@ -1774,6 +1804,9 @@ int php_openssl_setup_crypto(php_stream *stream,
+ 			php_error_docref(NULL, E_WARNING, "supplied SSL session stream is not initialized");
+ 		} else {
+ 			SSL_copy_session_id(sslsock->ssl_handle, ((php_openssl_netstream_data_t*)cparam->inputs.session->abstract)->ssl_handle);
++		#ifdef HAVE_TLS_SNI
++			php_openssl_share_server_sni(stream, sslsock, (const php_openssl_netstream_data_t *)cparam->inputs.session->abstract);
++		#endif
+ 		}
+ 	}
+ 
