@@ -1,0 +1,26 @@
+SQLite3: report backup failures from the destination connection
+
+Upstream: https://github.com/php/php-src/commit/1afc67897de6
+Adaptation: PHP 7.3 has no SQLite3::backup() (added in 7.4), so this is 7.4 only. Direct port of the source->destination swap; 7.4 php_sqlite3_error() takes the rc argument (8.x drops it), so only the connection used for the error code/message changes.
+diff --git a/ext/sqlite3/sqlite3.c b/ext/sqlite3/sqlite3.c
+index f4d8066..9abb6fa 100644
+--- a/ext/sqlite3/sqlite3.c
++++ b/ext/sqlite3/sqlite3.c
+@@ -1382,7 +1382,7 @@ PHP_METHOD(sqlite3, backup)
+ 		rc = sqlite3_backup_finish(dbBackup);
+ 	}
+ 	else {
+-		rc = sqlite3_errcode(source_obj->db);
++		rc = sqlite3_errcode(destination_obj->db);
+ 	}
+ 
+ 	if (rc != SQLITE_OK) {
+@@ -1393,7 +1393,7 @@ PHP_METHOD(sqlite3, backup)
+ 			php_sqlite3_error(source_obj, "Backup failed: source database is locked");
+ 		}
+ 		else {
+-			php_sqlite3_error(source_obj, "Backup failed: %d, %s", rc, sqlite3_errmsg(source_obj->db));
++			php_sqlite3_error(source_obj, "Backup failed: %d, %s", rc, sqlite3_errmsg(destination_obj->db));
+ 		}
+ 		RETURN_FALSE;
+ 	}
