@@ -1,0 +1,17 @@
+Standard: soundex() no longer depends on the LC_CTYPE locale
+
+Upstream: https://github.com/php/php-src/commit/c8b369a5db34
+Adaptation: zend_toupper_ascii() does not exist in 7.x; the same ASCII-only upper-casing is inlined instead of calling libc toupper().
+diff --git a/ext/standard/soundex.c b/ext/standard/soundex.c
+index 0f46fbf..8037a47 100644
+--- a/ext/standard/soundex.c
++++ b/ext/standard/soundex.c
+@@ -74,7 +74,7 @@ PHP_FUNCTION(soundex)
+ 		/* BUG: should also map here accented letters used in non */
+ 		/* English words or names (also found in English text!): */
+ 		/* esstsett, thorn, n-tilde, c-cedilla, s-caron, ... */
+-		code = toupper((int)(unsigned char)str[i]);
++		code = ((unsigned char)str[i] >= 'a' && (unsigned char)str[i] <= 'z') ? (unsigned char)str[i] - 32 : (unsigned char)str[i];
+ 		if (code >= 'A' && code <= 'Z') {
+ 			if (_small == 0) {
+ 				/* remember first valid char */
