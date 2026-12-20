@@ -1,0 +1,19 @@
+ext/bz2: reset input position after a decompression error
+
+From: Artem Ukrainskiy
+Upstream: https://github.com/php/php-src/commit/6ed1187bd8c6882a1bf999d757c35f49a78dba05
+Adaptation: Direct port of the reset (next_in/avail_in) before returning PSFS_ERR_FATAL. PHP 7.x has no php_error_docref() call in this branch, so only the reset is added.
+diff --git a/ext/bz2/bz2_filter.c b/ext/bz2/bz2_filter.c
+index 8cbb3ba..69eb94f 100644
+--- a/ext/bz2/bz2_filter.c
++++ b/ext/bz2/bz2_filter.c
+@@ -127,6 +127,9 @@ static php_stream_filter_status_t php_bz2_decompress_filter(
+ 			} else if (status != BZ_OK) {
+ 				/* Something bad happened */
+ 				php_stream_bucket_delref(bucket);
++				/* The filter can be called again after an error. */
++				data->strm.next_in = data->inbuf;
++				data->strm.avail_in = 0;
+ 				return PSFS_ERR_FATAL;
+ 			}
+ 			desired -= data->strm.avail_in; /* desired becomes what we consumed this round through */
